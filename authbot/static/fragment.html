@@ -160,7 +160,7 @@
     position: absolute; inset: 0; z-index: 0; pointer-events: none;
     visibility: hidden; opacity: 0; transition: opacity .15s ease;
     -webkit-mask-repeat: repeat; mask-repeat: repeat;
-    -webkit-mask-size: 26px 26px; mask-size: 26px 26px;
+    -webkit-mask-size: 24px 24px; mask-size: 24px 24px;
     -webkit-mask-position: center; mask-position: center; mask-mode: alpha;
   }
   .pattern-texture.active { visibility: visible; opacity: .16; }
@@ -952,7 +952,7 @@
     activeModelPlayers = [];
   }
 
-  function renderGiftModel(item, node, img, emojiNode) {
+  function renderGiftModel(item, node, img, emojiNode, staticOnly) {
     var documentId = modelDocumentId(item);
     var generation = modelRenderGeneration;
     if (!documentId || !node) { return; }
@@ -990,20 +990,30 @@
       node.innerHTML = "";
       if (asset.type === "video") {
         var video = document.createElement("video");
-        video.autoplay = true;
-        video.loop = true;
+        // В сетке модель неподвижна: показываем первый кадр и сразу ставим на паузу,
+        // иначе десяток роликов в списке крутится одновременно.
+        video.autoplay = !staticOnly;
+        video.loop = !staticOnly;
         video.muted = true;
         video.playsInline = true;
         video.setAttribute("playsinline", "");
-        video.addEventListener("loadeddata", reveal);
+        if (staticOnly) { video.setAttribute("preload", "auto"); }
+        video.addEventListener("loadeddata", function () {
+          if (staticOnly) {
+            try { video.pause(); video.currentTime = 0.001; } catch (error) { /* кадр уже есть */ }
+          }
+          reveal();
+        });
         video.addEventListener("error", fallback);
         node.appendChild(video);
-        activeModelPlayers.push({ type: "video", player: video });
+        if (!staticOnly) { activeModelPlayers.push({ type: "video", player: video }); }
         video.src = asset.url;
         video.load();
-        var playback = video.play();
-        if (playback && typeof playback.catch === "function") {
-          playback.catch(function () { /* first frame can still be shown */ });
+        if (!staticOnly) {
+          var playback = video.play();
+          if (playback && typeof playback.catch === "function") {
+            playback.catch(function () { /* first frame can still be shown */ });
+          }
         }
         if (video.readyState >= 2) { reveal(); }
       } else if (asset.type === "image") {
@@ -1017,31 +1027,36 @@
         var animation = window.lottie.loadAnimation({
           container: node,
           renderer: "svg",
-          loop: true,
-          autoplay: true,
+          loop: !staticOnly,
+          autoplay: !staticOnly,
           animationData: JSON.parse(asset.text)
         });
-        animation.addEventListener("DOMLoaded", reveal);
+        animation.addEventListener("DOMLoaded", function () {
+          if (staticOnly) {
+            try { animation.goToAndStop(0, true); } catch (error) { /* кадр уже отрисован */ }
+          }
+          reveal();
+        });
         animation.addEventListener("data_failed", fallback);
-        activeModelPlayers.push({ type: "lottie", player: animation });
+        if (!staticOnly) { activeModelPlayers.push({ type: "lottie", player: animation }); }
       } else {
         fallback();
       }
     }).catch(function () { fallback(); });
   }
 
-  function requestModelArtwork(item, node, img, emojiNode, eager) {
+  function requestModelArtwork(item, node, img, emojiNode, eager, staticOnly) {
     if (!modelDocumentId(item)) { return; }
     if (!eager && window.IntersectionObserver) {
       var observer = new IntersectionObserver(function (entries) {
         if (!entries.some(function (entry) { return entry.isIntersecting; })) { return; }
         observer.disconnect();
-        renderGiftModel(item, node, img, emojiNode);
+        renderGiftModel(item, node, img, emojiNode, staticOnly);
       }, { rootMargin: "120px" });
       activeModelObservers.push(observer);
       observer.observe(node);
     } else {
-      renderGiftModel(item, node, img, emojiNode);
+      renderGiftModel(item, node, img, emojiNode, staticOnly);
     }
   }
 
@@ -1083,7 +1098,7 @@
     if (!patternDocumentId(item) || !patternColorFor(item) || !node) { return; }
     // В сетке узор мельче, на большой карточке лота — крупнее: так он читается как
     // фактура, а не как несколько огромных ромбов.
-    var tileSize = eager ? 26 : 18;
+    var tileSize = eager ? 34 : 24;
     if (!eager && window.IntersectionObserver) {
       var observer = new IntersectionObserver(function (entries) {
         if (!entries.some(function (entry) { return entry.isIntersecting; })) { return; }
@@ -1514,9 +1529,11 @@
       var item = items[Number(tile.dataset.index)];
       var img = tile.querySelector("img");
       var emoji = tile.querySelector(".emoji");
-      // В инвентаре и на рынке карточка статичная: модель играет только внутри лота,
-      // иначе десяток анимаций в сетке греет телефон и мешает читать список.
+      // В инвентаре и на рынке видно саму модель подарка, но неподвижно: играет она
+      // только внутри лота. Раньше сетка показывала базовый стикер коллекции — из-за
+      // этого у лотов с моделью «пропадал» их собственный вид.
       artwork(item.telegram_gift_id, img, emoji);
+      requestModelArtwork(item, tile.querySelector(".model-art"), img, emoji, false, true);
       requestPatternTexture(item, tile.querySelector(".pattern-texture"), false);
       tile.addEventListener("click", function () { openGift(item, owned); });
     });

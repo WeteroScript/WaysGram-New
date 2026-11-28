@@ -257,7 +257,7 @@ def test_gift_card_has_no_debug_text(env) -> None:
             assert 'class="diag"' not in body
             assert "__PAGE_STAMP__" not in body
             # Штамп остался один — в подсказке под вкладками.
-            assert body.count("Fragment · 28.11.2026 · r2") == 1
+            assert body.count("Fragment · 28.11.2026 · r3") == 1
 
     run(scenario())
 
@@ -332,10 +332,11 @@ def test_grids_do_not_play_the_model_animation(env) -> None:
         async with await client_for(app) as client:
             body = (await client.get("/fragment")).text
             grid = body[body.index("function drawGrid"):body.index("function withdrawGift")]
-            assert "requestModelArtwork(item, tile" not in grid
+            # Модель в сетке видна, но неподвижна: последний аргумент включает staticOnly.
+            assert 'requestModelArtwork(item, tile.querySelector(".model-art"), img, emoji, false, true)' in grid
             assert "artwork(item.telegram_gift_id, img, emoji)" in grid
             assert 'requestPatternTexture(item, tile.querySelector(".pattern-texture"), false)' in grid
-            # В карточке лота модель по-прежнему запускается.
+            # В карточке лота модель по-прежнему запускается и играет.
             detail = body[body.index("function openGift(item, owned)"):]
             assert "requestModelArtwork(item, detailArt" in detail
 
@@ -343,13 +344,13 @@ def test_grids_do_not_play_the_model_animation(env) -> None:
 
 
 def test_pattern_texture_is_smaller_than_before(env) -> None:
-    """Узор — фактура: 26 px на карточке лота и 18 px в сетке вместо прежних 42 px."""
+    """Узор — фактура: 34 px на карточке лота и 24 px в сетке, реже и не крупнее прежних 42 px."""
     path, app = env
 
     async def scenario() -> None:
         async with await client_for(app) as client:
             body = (await client.get("/fragment")).text
-            assert "var tileSize = eager ? 26 : 18;" in body
+            assert "var tileSize = eager ? 34 : 24;" in body
             assert 'maskSize = size + " " + size' in body
             assert '"42px 42px"' not in body
 
@@ -408,5 +409,27 @@ def test_gram_icon_is_a_white_diamond_with_a_blue_sparkle(env) -> None:
             assert "#3390ec" in symbol
             # Искра — одна фигура с четырьмя лучами (кривые, а не ромб).
             assert symbol.count("C") >= 4
+
+    run(scenario())
+
+
+def test_static_model_stops_animation_and_keeps_the_first_frame(env) -> None:
+    """Неподвижная модель: Lottie без автоплея на первом кадре, видео на паузе.
+
+    Раньше сетка вообще не просила модель и показывала базовый стикер коллекции —
+    у лотов с моделью «пропадал» их собственный вид.
+    """
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            body = (await client.get("/fragment")).text
+            assert "function renderGiftModel(item, node, img, emojiNode, staticOnly)" in body
+            assert "function requestModelArtwork(item, node, img, emojiNode, eager, staticOnly)" in body
+            assert "loop: !staticOnly," in body
+            assert "autoplay: !staticOnly," in body
+            assert "animation.goToAndStop(0, true)" in body
+            assert "video.autoplay = !staticOnly;" in body
+            assert "if (!staticOnly) { activeModelPlayers.push" in body
 
     run(scenario())
