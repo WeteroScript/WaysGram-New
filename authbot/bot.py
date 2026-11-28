@@ -710,17 +710,6 @@ async def request_logging_middleware(request: Request, call_next):
         response = await call_next(request)
     except Exception:
         duration_ms = (time.perf_counter() - started_at) * 1000
-    # Открытие комментариев — это три запроса подряд. Пишем их в кольцевой буфер, чтобы
-    # /fragment/discussion-log показал, на каком шаге клиент получает пусто.
-    if ("/discussion" in path or "/threads/" in path
-            or (path.endswith("/messages") and "message_ids=" in request.url.query)):
-        allowed = {key: value for key, value in request.query_params.items()
-                   if key in {"message_ids", "limit", "include_root", "offset_id", "add_offset"}}
-        query = "&".join(f"{key}={value}" for key, value in allowed.items())
-        fragment_webapp.note_discussion(
-            "%s %s %s%s %.0fms" % (response.status_code, method, path,
-                                   ("?" + query) if query else "", duration_ms))
-
         log.exception(
             "HTTP request crashed method=%s path=%s duration_ms=%.2f",
             method,
@@ -731,6 +720,16 @@ async def request_logging_middleware(request: Request, call_next):
 
     duration_ms = (time.perf_counter() - started_at) * 1000
     status = response.status_code
+    # Открытие комментариев — это три запроса подряд. Пишем их в кольцевой буфер, чтобы
+    # /fragment/discussion-log показал, на каком шаге клиент получает пусто.
+    if ("/discussion" in path or "/threads/" in path
+            or (path.endswith("/messages") and "message_ids=" in request.url.query)):
+        allowed = {key: value for key, value in request.query_params.items()
+                   if key in {"message_ids", "limit", "include_root", "offset_id", "add_offset"}}
+        query = "&".join(f"{key}={value}" for key, value in allowed.items())
+        fragment_webapp.note_discussion(
+            "%s %s %s%s %.0fms" % (status, method, path,
+                                   ("?" + query) if query else "", duration_ms))
     log_method = log.error if status >= 500 else log.warning if status >= 400 else log.info
     log_method(
         "HTTP request completed method=%s path=%s status=%s duration_ms=%.2f",

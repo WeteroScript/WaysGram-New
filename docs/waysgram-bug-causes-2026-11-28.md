@@ -785,4 +785,4 @@ ch=23 post=34 group=4 root=70 row=NO  topic=-    send_as=-  comments=2 pre_histo
 (`/discussion`, `/threads/{g}/{root}/replies`, `/messages?message_ids=…`), и по логам сервера
 не видно, какой из них отвечает пусто. Добавлен кольцевой буфер: middleware пишет код ответа,
 метод, путь и ids для этих запросов, `/fragment/discussion-log` отдаёт их текстом.
-Сборка помечена `Fragment · 28.11.2026 · r7`.
+Сборка помечена `Fragment · 28.11.2026 · r8` (r7 пришлось перевыпустить: диагностический блок попал внутрь `except` в middleware и все запросы падали с `UnboundLocalError`; регресс — `tests/test_bot_middleware.py`).
