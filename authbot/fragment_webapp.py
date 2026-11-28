@@ -13,6 +13,7 @@ JavaScript-мост `WaysGram` (`WaysGram.token()`, `WaysGram.theme()`), поэ�
 from __future__ import annotations
 
 import json
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,7 @@ PAGE_PATH = STATIC_DIR / "fragment.html"
 #: Подставляются в страницу при отдаче: палитры фонов и штамп сборки страницы.
 PALETTES_MARKER = "/*__BACKDROP_PALETTES__*/{}"
 STAMP_MARKER = "__PAGE_STAMP__"
-PAGE_BUILD = "Fragment · 28.11.2026 · r5"
+PAGE_BUILD = "Fragment · 28.11.2026 · r6"
 
 ASSETS = {
     "lottie_light.min.js": "application/javascript",
@@ -46,6 +47,15 @@ def render_page() -> str:
     page = page.replace(PALETTES_MARKER, palettes, 1)
     page = page.replace(STAMP_MARKER, PAGE_BUILD, 1)
     return page
+
+
+# Последние обращения клиента к обсуждениям: только метод, путь, id и код ответа.
+# Нужны, чтобы увидеть, на каком шаге рвётся открытие комментариев, без логов с телефона.
+DISCUSSION_EVENTS: "deque[str]" = deque(maxlen=200)
+
+
+def note_discussion(line: str) -> None:
+    DISCUSSION_EVENTS.append(line)
 
 
 def register_routes(router: APIRouter, db_path: Any = None) -> None:
@@ -269,6 +279,15 @@ def register_routes(router: APIRouter, db_path: Any = None) -> None:
         lines.extend(details)
         if not details:
             lines.append("no discussion roots yet")
+        return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
+
+    @router.get("/fragment/discussion-log", include_in_schema=False)
+    async def fragment_discussion_log() -> PlainTextResponse:
+        """Последние запросы клиента по тредам: код ответа и параметры ссылки."""
+        lines = [PAGE_BUILD, "events=%d" % len(DISCUSSION_EVENTS)]
+        lines.extend(list(reversed(DISCUSSION_EVENTS)))
+        if not DISCUSSION_EVENTS:
+            lines.append("no discussion requests yet")
         return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
 
     @router.get("/fragment/health", include_in_schema=False)

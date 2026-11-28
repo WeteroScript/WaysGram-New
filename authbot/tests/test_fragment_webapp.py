@@ -278,6 +278,20 @@ def test_discussion_report_lists_roots(env) -> None:
     run(scenario())
 
 
+def test_discussion_log_shows_client_requests(env) -> None:
+    """Журнал тредов: по нему видно, какой из трёх запросов вернул пусто."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            empty = await client.get("/fragment/discussion-log")
+            assert empty.status_code == 200, empty.text
+            assert empty.headers["content-type"].startswith("text/plain")
+            assert "events=" in empty.text
+
+    run(scenario())
+
+
 def test_gift_card_has_no_debug_text(env) -> None:
     """Отладочный блок снимался после проверки: в карточке лота лишнего текста нет."""
     path, app = env
@@ -289,7 +303,7 @@ def test_gift_card_has_no_debug_text(env) -> None:
             assert 'class="diag"' not in body
             assert "__PAGE_STAMP__" not in body
             # Штамп остался один — в подсказке под вкладками.
-            assert body.count("Fragment · 28.11.2026 · r5") == 1
+            assert body.count("Fragment · 28.11.2026 · r6") == 1
 
     run(scenario())
 

@@ -37,6 +37,7 @@ import uvicorn
 from cryptography.fernet import Fernet, InvalidToken
 import gift_upgrades
 import waysgram_gifts
+import fragment_webapp
 from messenger_api import _assign_unique_number, _gift_attribute_rows, _gift_supports_upgrade, _normalise_attribute_name
 from messenger_api import build_messenger_router, init_messenger_storage, sync_telegram_gifts, _telegram_gift_metadata
 from telegram_mtproto import (
@@ -709,6 +710,17 @@ async def request_logging_middleware(request: Request, call_next):
         response = await call_next(request)
     except Exception:
         duration_ms = (time.perf_counter() - started_at) * 1000
+    # Открытие комментариев — это три запроса подряд. Пишем их в кольцевой буфер, чтобы
+    # /fragment/discussion-log показал, на каком шаге клиент получает пусто.
+    if ("/discussion" in path or "/threads/" in path
+            or (path.endswith("/messages") and "message_ids=" in request.url.query)):
+        allowed = {key: value for key, value in request.query_params.items()
+                   if key in {"message_ids", "limit", "include_root", "offset_id", "add_offset"}}
+        query = "&".join(f"{key}={value}" for key, value in allowed.items())
+        fragment_webapp.note_discussion(
+            "%s %s %s%s %.0fms" % (response.status_code, method, path,
+                                   ("?" + query) if query else "", duration_ms))
+
         log.exception(
             "HTTP request crashed method=%s path=%s duration_ms=%.2f",
             method,
