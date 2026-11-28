@@ -21131,7 +21131,19 @@ def build_messenger_router(
         )
         existing = await cur.fetchone()
         if existing is not None:
-            return int(existing[0]), int(existing[1])
+            existing_group, existing_root = int(existing[0]), int(existing[1])
+            cur = await db.execute(
+                "SELECT 1 FROM group_messages WHERE id=? AND group_id=?",
+                (existing_root, existing_group),
+            )
+            if await cur.fetchone() is not None:
+                return existing_group, existing_root
+            # Ссылка на корень есть, а самого сообщения в группе нет: его удалили
+            # (или почистили историю группы). Клиент получал пустой ответ по
+            # `message_ids=` и писал «пост был удалён из группы для обсуждения».
+            # Публикация в канале жива — значит корень заводим заново.
+            LOGGER.warning("discussion root %s of channel %s is missing, re-creating",
+                           existing_root, channel_id)
         cur = await db.execute(
             "SELECT author_telegram_id,body,media_id,created_at FROM channel_messages WHERE channel_id=? AND id=?",
             (channel_id, post_id),

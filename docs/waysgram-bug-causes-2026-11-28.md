@@ -737,6 +737,26 @@ name="Black" codes=66,108,97,99,107
 сорока постов он печатает канал, пост, группу, корень, есть ли строка корня в базе, её `topic_id`
 и `send_as_id`, число комментариев, `pre_history_hidden` и floor автора поста.
 
+**Что показал отчёт на живой базе (29.11.2026).**
+
+```
+posts=2 with_root=2 roots_ok=1 linked_groups=2
+ch=23 post=63 group=4 root=99 row=yes topic=None send_as=23 comments=1 pre_history=0 floor_author=0
+ch=23 post=34 group=4 root=70 row=NO  topic=-    send_as=-  comments=2 pre_history=0 floor_author=0
+```
+
+Ни `pre_history_hidden`, ни `topic_id` тут ни при чём (`pre_history=0`, `topic=None`): у поста 34
+**ссылка на корень есть, а самого сообщения в группе нет** — `root_message_id=70` указывает на
+удалённую строку `group_messages`. Поэтому `/threads/4/70/replies` отдавал `ids=[70]`, а
+`/messages?message_ids=70` — пусто, и клиент писал «пост удалён из группы для обсуждения».
+
+Правка: `ensure_post_discussion` теперь проверяет, что строка корня действительно существует, и
+если её нет — создаёт корень заново из публикации канала (`INSERT … send_as_id=channel_id`,
+`created_at` = дата поста) и переписывет `channel_post_discussions.root_message_id`. Ссылка на
+пост в канале жива, поэтому и тред должен быть живым. Регресс:
+`test_lost_discussion_root_is_recreated`. Удаление сообщений группы ссылку не трогает — лечится
+при следующем открытии комментариев, комментарии при этом сохраняются.
+
 ### 8.2. Эмодзи: второй объект поверх играющего
 
 `EmojiAnimationsOverlay.createDrawingObject` считает анимации по `messageId` и разрешает до

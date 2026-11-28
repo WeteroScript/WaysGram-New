@@ -239,3 +239,60 @@ def test_discussion_root_in_a_topic_is_still_a_reference(env) -> None:
             assert [item["id"] for item in history.json()["messages"]] == []
 
     run(scenario())
+
+
+def test_lost_discussion_root_is_recreated(env) -> None:
+    """Ссылка на корень треда есть, а сообщения в группе нет — заводим корень заново.
+
+    Живой отчёт `/fragment/discussion-report` показал пост, у которого
+    `channel_post_discussions.root_message_id` указывает на удалённую строку
+    `group_messages`: `/threads/…` id отдаёт, `/messages?message_ids=` — пусто, и клиент
+    показывает «Этот пост был удалён из группы для обсуждения».
+    """
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            owner, subscriber = headers(101), headers(102)
+            channel = await client.post("/api/channels", headers=owner,
+                json={"title": "Heal", "username": "heal_channel", "is_public": True})
+            cid = channel.json()["id"]
+            group = await client.post("/api/groups", headers=owner, json={"title": "Heal chat"})
+            gid = group.json()["id"]
+            assert (await client.put(f"/api/channels/{cid}/discussion-group", headers=owner,
+                                     json={"group_id": gid})).status_code == 200
+            post = await client.post(f"/api/channels/{cid}/messages", headers=owner,
+                                     json={"body": "живой пост"})
+            pid = post.json()["id"]
+            first = await client.get(f"/api/channels/{cid}/messages/{pid}/discussion", headers=owner)
+            assert first.status_code == 200, first.text
+            lost_root = first.json()["root_message_id"]
+
+            # Корень удалили в группе, а публикация осталась.
+            async with aiosqlite.connect(path) as db:
+                await db.execute("DELETE FROM group_messages WHERE id=? AND group_id=?",
+                                 (lost_root, gid))
+                await db.commit()
+
+            again = await client.get(f"/api/channels/{cid}/messages/{pid}/discussion", headers=owner)
+            assert again.status_code == 200, again.text
+            healed_root = again.json()["root_message_id"]
+            assert healed_root != lost_root and healed_root > 0
+
+            replies = await client.get(f"/api/groups/{gid}/threads/{healed_root}/replies?include_root=true",
+                                       headers=owner)
+            assert replies.status_code == 200, replies.text
+            assert replies.json()["ids"] == [healed_root]
+            messages = await client.get(f"/api/groups/{gid}/messages?message_ids={healed_root}",
+                                        headers=owner)
+            assert messages.status_code == 200, messages.text
+            assert [item["id"] for item in messages.json()["messages"]] == [healed_root]
+            assert messages.json()["messages"][0]["body"] == "живой пост"
+            # Ссылка в базе переписана на новый корень, повторный вход стабилен.
+            async with aiosqlite.connect(path) as db:
+                cur = await db.execute(
+                    "SELECT root_message_id FROM channel_post_discussions WHERE channel_id=? AND post_id=?",
+                    (cid, pid))
+                assert (await cur.fetchone())[0] == healed_root
+
+    run(scenario())
