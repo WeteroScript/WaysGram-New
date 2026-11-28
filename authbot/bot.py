@@ -2689,12 +2689,52 @@ GIVENFT_USAGE = (
 )
 
 
-def _cut_word(text: str, needle: str) -> str:
-    """Убирает из строки найденное название (без учёта регистра), чтобы не спутать слоты."""
-    index = text.casefold().find(needle.casefold())
-    if index < 0:
-        return text
-    return (text[:index] + " " + text[index + len(needle):]).strip()
+def _token_key(word: str) -> str:
+    """Слово в сравнимом виде: без регистра, «ё» и знаков препинания."""
+    folded = str(word or "").replace("ё", "е").replace("Ё", "Е").casefold()
+    return "".join(char for char in folded if char.isalnum()) or folded.strip()
+
+
+def _token_window(words: list[str], phrase: str) -> tuple[int, int] | None:
+    """Где в списке слов стоит название: (позиция, сколько слов). Сравнение по словам."""
+    target = [key for key in (_token_key(word) for word in str(phrase or "").split()) if key]
+    if not target:
+        return None
+    keys = [_token_key(word) for word in words]
+    for start in range(len(keys) - len(target) + 1):
+        if keys[start:start + len(target)] == target:
+            return start, len(target)
+    return None
+
+
+def _prefix_length(words: list[str], phrase: str) -> int:
+    """Сколько первых слов названия совпало с первыми словами запроса."""
+    keys = [_token_key(word) for word in words]
+    target = [key for key in (_token_key(word) for word in str(phrase or "").split()) if key]
+    matched = 0
+    for left, right in zip(keys, target):
+        if left != right:
+            break
+        matched += 1
+    return matched
+
+
+def _unknown_gift_message(rest: str, catalog: list[dict[str, Any]]) -> str:
+    """Подсказка вместо сухого «не нашёл»: что из каталога похоже на введённое."""
+    import difflib
+
+    names = [str(item.get("name") or "").strip() for item in catalog]
+    names = [name for name in names if name]
+    first = (rest.split() or [""])[0]
+    hints = [name for name in names if first and _prefix_length([first], name)]
+    if not hints:
+        hints = difflib.get_close_matches(first, names, n=5, cutoff=0.6)
+    lines = [f"Не нашёл коллекцию «{first}» в каталоге." if first
+             else "Не нашёл коллекцию в каталоге."]
+    if hints:
+        lines.append("Похожие названия: " + ", ".join(f"«{name}»" for name in hints[:5]) + ".")
+    lines.append("Точный список — кнопка «🎁 Выдать подарок» в карточке аккаунта.")
+    return "\n".join(lines)
 
 
 async def admin_parse_givenft(request: str) -> dict[str, Any]:
@@ -2702,6 +2742,7 @@ async def admin_parse_givenft(request: str) -> dict[str, Any]:
 
     Слоты ищутся по названиям атрибутов коллекции, а не по позициям: администратору не
     нужно помнить порядок «модель — фон — узор», а названия с пробелами берутся в кавычки.
+    Слова сравниваются целиком, поэтому «Black» не срабатывает внутри «Blackjack».
     """
     import shlex
 
@@ -2735,33 +2776,59 @@ async def admin_parse_givenft(request: str) -> dict[str, Any]:
             raise ValueError(f"Аккаунт {target} не найден.")
         user_id = int(account["telegram_id"])
         catalog = await admin_grant_catalog()
-        lowered = rest.casefold()
+        words = rest.split()
+        # 3 — название целиком, 1 — коллекция узнана по началу названия
+        # («Cozy» вместо «Cozy Gifts»). Ничья решается в пользу более короткого названия.
+        ranked: list[tuple[int, int, dict[str, Any]]] = []
+        for candidate in catalog:
+            name = str(candidate.get("name") or "").strip()
+            if not name:
+                continue
+            window = _token_window(words, name)
+            if window:
+                ranked.append((3, window[1], candidate))
+                continue
+            matched = _prefix_length(words, name)
+            if matched:
+                ranked.append((1, matched, candidate))
+        ranked.sort(key=lambda item: (-item[0], -item[1], len(str(item[2]["name"]))))
+        if not ranked:
+            raise ValueError(_unknown_gift_message(rest, catalog))
         gift = None
-        for candidate in sorted(catalog, key=lambda item: len(str(item["name"])), reverse=True):
-            title = str(candidate["name"]).strip()
-            if title and title.casefold() in lowered:
-                gift = candidate
-                break
+        consumed = 0
+        options: dict[str, Any] = {}
+        for score, matched_words, candidate in ranked[:8]:
+            candidate_options = await admin_nft_options(db, candidate)
+            if not candidate_options:
+                continue
+            gift = candidate
+            consumed = matched_words
+            options = candidate_options
+            break
         if gift is None:
-            raise ValueError("Не нашёл подарок: назовите коллекцию так, как она называется в каталоге.")
-        rest = _cut_word(rest, str(gift["name"]))
-        options = await admin_nft_options(db, gift)
-    if not options:
-        raise ValueError(f"У подарка «{gift['name']}» нет атрибутов для NFT-выдачи.")
+            name = str(ranked[0][2]["name"])
+            raise ValueError(f"У подарка «{name}» нет доступных атрибутов для NFT-выдачи.")
+        window = _token_window(words, str(gift["name"]))
+        start, length = window if window else (0, consumed)
+        words = words[:start] + words[start + length:]
     selected: dict[str, Any] = {}
     for slot in ("model", "backdrop", "pattern"):
-        candidates = sorted(options.get(slot) or [], key=lambda item: len(item["name"]), reverse=True)
+        candidates = sorted(options.get(slot) or [],
+                            key=lambda item: len(str(item["name"])), reverse=True)
         for trait in candidates:
-            if _normalise_attribute_name(trait["name"]) and trait["name"].casefold() in rest.casefold():
-                selected[slot] = trait
-                rest = _cut_word(rest, trait["name"])
-                break
+            window = _token_window(words, str(trait["name"]))
+            if window is None:
+                continue
+            selected[slot] = trait
+            start, length = window
+            words = words[:start] + words[start + length:]
+            break
     if not selected:
         raise ValueError("Не нашёл ни модель, ни фон, ни узор: назовите хотя бы один атрибут.")
-    words = [word for word in rest.split() if word]
     rolled = [slot for slot in ("model", "backdrop", "pattern") if slot not in selected]
     return {"user_id": user_id, "gift": gift, "selected": selected,
-            "quantity": quantity, "rolled": rolled, "unused": words}
+            "quantity": quantity, "rolled": rolled, "unused": words,
+            "short_name": not _token_window(" ".join(tokens).split(), str(gift["name"]))}
 
 
 @router.message(Command("givenft"))
@@ -2790,6 +2857,8 @@ async def givenft_handler(message: Message) -> None:
         await message.answer(str(error))
         return
     lines = [f"Выдано: {parsed['gift']['name']} × {parsed['quantity']} → аккаунт {parsed['user_id']}."]
+    if parsed.get("short_name"):
+        lines.append(f"Коллекция понята по началу названия: «{parsed['gift']['name']}».")
     for slot, label in (("model", "Модель"), ("backdrop", "Фон"), ("pattern", "Узор")):
         trait = parsed["selected"].get(slot)
         lines.append(f"{label}: {trait['name']}" if trait else f"{label}: случайный")

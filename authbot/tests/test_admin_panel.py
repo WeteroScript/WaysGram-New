@@ -1120,7 +1120,7 @@ def test_givenft_requires_a_known_attribute(panel) -> None:
 
     message = Msg("/givenft @nft_receiver НеизвестнаяКоллекция")
     run(bot_module.givenft_handler(message))
-    assert "Не нашёл подарок" in message.sent[-1][0]
+    assert "Не нашёл коллекцию" in message.sent[-1][0]
 
     message = Msg("/givenft")
     run(bot_module.givenft_handler(message))
@@ -1245,3 +1245,80 @@ def test_telegram_gift_listing_carries_our_own_gifts(panel) -> None:
     assert "Сохранено" in type_text("25").sent[0][0]
     assert query(path, "SELECT price_stars FROM telegram_gift_prices WHERE gift_id=?",
                  (gift_id,)) == [(25,)]
+
+
+def test_givenft_understands_a_short_collection_name(panel, monkeypatch) -> None:
+    """Админ часто называет коллекцию короче: «Cozy» вместо «Cozy Gifts» — это не ошибка."""
+    _prepare_receiver()
+    catalog = [{"source": "telegram", "id": "1", "name": "Cozy Gifts"}]
+    options = {
+        "model": [{"name": "Galaxy Bear", "document_id": 11, "rarity": "rare", "permille": 10}],
+        "backdrop": [{"name": "Black", "document_id": 12, "rarity": "common", "permille": 10}],
+        "pattern": [{"name": "Owl", "document_id": 13, "rarity": "common", "permille": 10}],
+    }
+
+    async def fake_catalog():
+        return catalog
+
+    async def fake_options(_db, _gift):
+        return options
+
+    granted: list[dict] = []
+
+    async def fake_grant(_actor, payload, quantity):
+        granted.append({**payload, "quantity": quantity})
+
+    monkeypatch.setattr(bot_module, "admin_grant_catalog", fake_catalog)
+    monkeypatch.setattr(bot_module, "admin_nft_options", fake_options)
+    monkeypatch.setattr(bot_module, "admin_grant_gifts", fake_grant)
+    message = Msg('/givenft @nft_receiver Cozy "Galaxy Bear" Black Owl')
+    run(bot_module.givenft_handler(message))
+    body = message.sent[-1][0]
+    assert "Выдано: Cozy Gifts" in body, body
+    assert "Коллекция понята по началу названия" in body
+    assert "Модель: Galaxy Bear" in body and "Фон: Black" in body and "Узор: Owl" in body
+    assert granted[0]["gift"]["name"] == "Cozy Gifts"
+    assert granted[0]["quantity"] == 1
+
+
+def test_givenft_compares_whole_words_only(panel, monkeypatch) -> None:
+    """«Black» не должен срабатывать внутри «Blackjack»: иначе выберется не тот слой."""
+    _prepare_receiver()
+    catalog = [{"source": "telegram", "id": "1", "name": "Cozy Gifts"}]
+    options = {"model": [{"name": "Blackjack", "document_id": 11}],
+               "backdrop": [{"name": "Black", "document_id": 12}]}
+
+    async def fake_catalog():
+        return catalog
+
+    async def fake_options(_db, _gift):
+        return options
+
+    granted: list[dict] = []
+
+    async def fake_grant(_actor, payload, quantity):
+        granted.append({**payload, "quantity": quantity})
+
+    monkeypatch.setattr(bot_module, "admin_grant_catalog", fake_catalog)
+    monkeypatch.setattr(bot_module, "admin_nft_options", fake_options)
+    monkeypatch.setattr(bot_module, "admin_grant_gifts", fake_grant)
+    message = Msg("/givenft @nft_receiver Cozy Blackjack")
+    run(bot_module.givenft_handler(message))
+    body = message.sent[-1][0]
+    assert "Модель: Blackjack" in body and "Фон: случайный" in body
+    assert "model" in granted[0]["selected"] and "backdrop" not in granted[0]["selected"]
+
+
+def test_givenft_suggests_similar_collection_names(panel, monkeypatch) -> None:
+    _prepare_receiver()
+    catalog = [{"source": "telegram", "id": "1", "name": "Sakura Flower"}]
+
+    async def fake_catalog():
+        return catalog
+
+    monkeypatch.setattr(bot_module, "admin_grant_catalog", fake_catalog)
+    message = Msg("/givenft @nft_receiver Sakurae")
+    run(bot_module.givenft_handler(message))
+    body = message.sent[-1][0]
+    assert "Не нашёл коллекцию «Sakurae»" in body, body
+    assert "Похожие названия" in body and "Sakura Flower" in body

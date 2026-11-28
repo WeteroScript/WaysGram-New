@@ -122,6 +122,65 @@ def register_routes(router: APIRouter, db_path: Any = None) -> None:
             lines.append("no collectible rows with a backdrop name")
         return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
 
+    @router.get("/fragment/gift-report", include_in_schema=False)
+    async def fragment_gift_report() -> PlainTextResponse:
+        """Какие коллекции знает сервер и с какими именами — только чтение.
+
+        Нужен, чтобы админ и разработчик видели одно и то же название: команда
+        /givenft ищет коллекцию по имени из этого списка.
+        """
+        import aiosqlite
+
+        import gift_names
+
+        lines = [PAGE_BUILD, "names=0 with_attributes=0"]
+        if db_path is None:
+            lines.append("no database path")
+            return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
+        names: dict[str, str] = {}
+        counts: dict[str, dict[str, int]] = {}
+        try:
+            async with aiosqlite.connect(db_path()) as db:
+                for table in ("telegram_mtproto_gift_catalog", "telegram_gift_catalog"):
+                    try:
+                        cur = await db.execute(
+                            f"SELECT gift_id,title,sticker_emoji,sticker_set_name FROM {table}"
+                        )
+                        stored = list(await cur.fetchall())
+                    except Exception:  # noqa: BLE001 - в урезанной схеме таблицы может не быть
+                        continue
+                    for gift_id, title, emoji, set_name in stored:
+                        key = str(gift_id)
+                        display, _quality = gift_names.resolve_gift_name(
+                            title, set_name, key, emoji=emoji, disambiguate=True)
+                        names.setdefault(key, display)
+                try:
+                    cur = await db.execute(
+                        """SELECT gift_id,kind,COUNT(*) FROM telegram_mtproto_gift_attributes
+                           WHERE is_available=1 GROUP BY gift_id,kind"""
+                    )
+                    for gift_id, kind, count in await cur.fetchall():
+                        counts.setdefault(str(gift_id), {})[str(kind)] = int(count)
+                except Exception:  # noqa: BLE001 - таблицы атрибутов может не быть
+                    pass
+        except Exception as error:  # noqa: BLE001 - отчёт не должен падать
+            lines.append("db error: %s" % error)
+            return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
+        ordered = sorted(names.items(), key=lambda item: (item[1].casefold(), item[0]))
+        with_attributes = sum(1 for key, _ in ordered if counts.get(key))
+        lines[1] = "names=%d with_attributes=%d" % (len(ordered), with_attributes)
+        for key, name in ordered:
+            marks = counts.get(key) or {}
+            flag = "pool" if gift_upgrades.pool_for_gift(key)[1] else "-"
+            lines.append(
+                "%s | id=%s | models=%d backdrops=%d patterns=%d | %s"
+                % (name, key, marks.get("model", 0), marks.get("backdrop", 0),
+                   marks.get("pattern", 0), flag)
+            )
+        if not ordered:
+            lines.append("catalog is empty")
+        return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
+
     @router.get("/fragment/health", include_in_schema=False)
     async def fragment_health() -> dict[str, object]:
         return {

@@ -246,6 +246,22 @@ def test_backdrop_report_is_plain_text_and_shows_codepoints(env) -> None:
     run(scenario())
 
 
+def test_gift_report_lists_catalogue_names(env) -> None:
+    """Имена коллекций видны снаружи: /givenft ищет подарок ровно по этому списку."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            response = await client.get("/fragment/gift-report")
+            assert response.status_code == 200, response.text
+            assert response.headers["content-type"].startswith("text/plain")
+            body = response.text
+            assert body.startswith("Fragment · 28.11.2026")
+            assert "names=" in body and "with_attributes=" in body
+
+    run(scenario())
+
+
 def test_gift_card_has_no_debug_text(env) -> None:
     """Отладочный блок снимался после проверки: в карточке лота лишнего текста нет."""
     path, app = env
