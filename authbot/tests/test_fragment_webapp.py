@@ -262,6 +262,22 @@ def test_gift_report_lists_catalogue_names(env) -> None:
     run(scenario())
 
 
+def test_discussion_report_lists_roots(env) -> None:
+    """Отчёт виден снаружи без токена: по нему проверяем корни обсуждений в живой базе."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            response = await client.get("/fragment/discussion-report")
+            assert response.status_code == 200, response.text
+            assert response.headers["content-type"].startswith("text/plain")
+            body = response.text
+            assert body.startswith("Fragment · 28.11.2026")
+            assert "posts=" in body and "roots_ok=" in body
+
+    run(scenario())
+
+
 def test_gift_card_has_no_debug_text(env) -> None:
     """Отладочный блок снимался после проверки: в карточке лота лишнего текста нет."""
     path, app = env

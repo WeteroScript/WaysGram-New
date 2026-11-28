@@ -640,16 +640,30 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
             if (isMessageEffect || (arrayList != null && !arrayList.isEmpty()) || isPremiumSticker) {
                 int sameAnimationsCountMessageId = 0;
                 int sameAnimationsCountDocumentId = 0;
+                boolean sameEmojiOnThisMessage = false;
+                long thisDocumentId = viewDocument != null ? viewDocument.id : 0;
                 for (int i = 0; i < drawingObjects.size(); i++) {
-                    if (drawingObjects.get(i).messageId == viewId) {
+                    DrawingObject existing = drawingObjects.get(i);
+                    if (existing.messageId == viewId) {
                         sameAnimationsCountMessageId++;
-                        if (!isMessageEffect && (drawingObjects.get(i).imageReceiver.getLottieAnimation() == null || drawingObjects.get(i).imageReceiver.getLottieAnimation().isGeneratingCache())) {
+                        //Один и тот же эмодзи в одном сообщении рисуется ровно один раз: второй
+                        //объект стартовал с нулевого кадра поверх уже играющего и выглядел как
+                        //рывок через 0,3-0,5 с. Разные эмодзи одного сообщения по-прежнему живут
+                        //отдельно.
+                        long existingDocumentId = existing.document != null ? existing.document.id : existing.documentId;
+                        if (thisDocumentId != 0 && existingDocumentId == thisDocumentId) {
+                            sameEmojiOnThisMessage = true;
+                        }
+                        if (!isMessageEffect && (existing.imageReceiver.getLottieAnimation() == null || existing.imageReceiver.getLottieAnimation().isGeneratingCache())) {
                             return false;
                         }
                     }
-                    if (drawingObjects.get(i).document != null && viewDocument != null && drawingObjects.get(i).document.id == viewDocument.id) {
+                    if (existing.document != null && viewDocument != null && existing.document.id == viewDocument.id) {
                         sameAnimationsCountDocumentId++;
                     }
+                }
+                if (sameEmojiOnThisMessage && !sendTap) {
+                    return false;
                 }
                 if (sendTap && isPremiumSticker && sameAnimationsCountMessageId > 0) {
                     if (Bulletin.getVisibleBulletin() != null && Bulletin.getVisibleBulletin().hash == messageObject.getId()) {

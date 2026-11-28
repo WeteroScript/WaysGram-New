@@ -196,3 +196,46 @@ def test_discussion_root_survives_pre_history_floor_for_explicit_ids(env) -> Non
             assert history.json()["messages"] == []
 
     run(scenario())
+
+
+def test_discussion_root_in_a_topic_is_still_a_reference(env) -> None:
+    """Корень треда может оказаться в теме группы: точная ссылка по id обязана его отдать.
+
+    Если корень лежит в теме (группа-форум), фильтр `topic_id IS NULL` отбрасывал его
+    при загрузке по `message_ids=`, и клиент снова писал «пост удалён из группы».
+    """
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            owner, subscriber = headers(101), headers(102)
+            channel = await client.post("/api/channels", headers=owner,
+                json={"title": "Topic", "username": "topic_channel", "is_public": True})
+            cid = channel.json()["id"]
+            group = await client.post("/api/groups", headers=owner, json={"title": "Topic chat"})
+            gid = group.json()["id"]
+            assert (await client.put(f"/api/channels/{cid}/discussion-group", headers=owner,
+                                     json={"group_id": gid})).status_code == 200
+            post = await client.post(f"/api/channels/{cid}/messages", headers=owner, json={"body": "post"})
+            pid = post.json()["id"]
+            discussion = await client.get(f"/api/channels/{cid}/messages/{pid}/discussion",
+                                          headers=subscriber)
+            assert discussion.status_code == 200, discussion.text
+            root = discussion.json()["root_message_id"]
+
+            async with aiosqlite.connect(path) as db:
+                await db.execute("UPDATE group_messages SET topic_id=7 WHERE id=? AND group_id=?",
+                                 (root, gid))
+                await db.commit()
+
+            referenced = await client.get(f"/api/groups/{gid}/messages?message_ids={root}",
+                                          headers=subscriber)
+            assert referenced.status_code == 200, referenced.text
+            assert [item["id"] for item in referenced.json()["messages"]] == [root]
+
+            # Обычный список по-прежнему показывает только сообщения вне тем.
+            history = await client.get(f"/api/groups/{gid}/messages", headers=subscriber)
+            assert history.status_code == 200, history.text
+            assert [item["id"] for item in history.json()["messages"]] == []
+
+    run(scenario())

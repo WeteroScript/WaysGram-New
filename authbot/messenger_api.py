@@ -13511,6 +13511,9 @@ def build_messenger_router(
                     )
                 else:
                     id_filter = "" if selected_ids is None else " AND id IN (" + ",".join("?" for _ in selected_ids) + ")"
+                    # Точная ссылка по id не фильтруется по теме: пост мог оказаться
+                    # в теме канала (форуме), но открыть его по ссылке всё равно нужно.
+                    topic_sql = "topic_id IS NULL" if selected_ids is None else "1=1"
                     # Normal history hides linked discussion roots because the channel
                     # feed renders them separately. Explicit message-id fetches (used by
                     # thread navigation) must be able to resolve the root itself.
@@ -13531,7 +13534,7 @@ def build_messenger_router(
                                   (SELECT original_name FROM media_assets WHERE id=channel_messages.media_id) AS media_name,
                                   (SELECT media_kind FROM media_assets WHERE id=channel_messages.media_id) AS media_kind,
                                   (SELECT media_metadata FROM media_assets WHERE id=channel_messages.media_id) AS media_metadata, (SELECT COUNT(*) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id) AS comments_count, (SELECT MAX(p.group_message_id) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id) AS last_comment_id, (SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=channel_messages.channel_id) AS discussion_group_id
-                           FROM channel_messages WHERE channel_id=? AND topic_id IS NULL AND (?=0 OR id<?)""" + id_filter + " ORDER BY id DESC LIMIT ?",
+                           FROM channel_messages WHERE channel_id=? AND """ + topic_sql + """ AND (?=0 OR id<?)""" + id_filter + " ORDER BY id DESC LIMIT ?",
                         (channel_id, before_id, before_id) + tuple(selected_ids or ()) + (selected_limit,),
                     )
                 rows = await cur.fetchall()
@@ -20965,6 +20968,10 @@ def build_messenger_router(
                     # discussion group. Explicit ids therefore bypass the floor entirely.
                     floor_filter = "id>?" if selected_ids is None else "1=1"
                     floor_args = (history_floor,) if selected_ids is None else ()
+                    # Корень обсуждения может лежать в теме группы (форуме). Точная
+                    # ссылка по id не должна зависеть от того, в какой теме сообщение:
+                    # иначе тред снова открывается как «пост удалён из группы».
+                    topic_filter = "" if selected_ids is not None else " AND topic_id IS NULL"
                     selected_limit = limit if selected_ids is None else len(selected_ids)
                     cur = await db.execute(
                         """SELECT id,group_id,CASE WHEN send_as_id IS NULL THEN sender_telegram_id ELSE 0 END AS sender_id,
@@ -20985,7 +20992,7 @@ def build_messenger_router(
                                   group_messages.paid_message_stars AS paid_message_stars,
                                   (SELECT d.channel_id FROM channel_post_discussions d WHERE d.group_id=group_messages.group_id AND d.root_message_id=group_messages.id) AS discussion_channel_id,
                                   (SELECT d.post_id FROM channel_post_discussions d WHERE d.group_id=group_messages.group_id AND d.root_message_id=group_messages.id) AS discussion_post_id
-                           FROM group_messages WHERE group_id=? AND topic_id IS NULL AND (?=0 OR id<?) AND """ + floor_filter + discussion_filter + id_filter + " ORDER BY id DESC LIMIT ?",
+                           FROM group_messages WHERE group_id=?""" + topic_filter + """ AND (?=0 OR id<?) AND """ + floor_filter + discussion_filter + id_filter + " ORDER BY id DESC LIMIT ?",
                         (group_id, before_id, before_id) + floor_args + tuple(selected_ids or ()) + (selected_limit,),
                     )
                 rows = await cur.fetchall()

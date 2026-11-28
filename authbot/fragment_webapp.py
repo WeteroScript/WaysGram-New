@@ -181,6 +181,96 @@ def register_routes(router: APIRouter, db_path: Any = None) -> None:
             lines.append("catalog is empty")
         return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
 
+    @router.get("/fragment/discussion-report", include_in_schema=False)
+    async def fragment_discussion_report() -> PlainTextResponse:
+        """Состояние корней обсуждений в базе — только чтение.
+
+        Клиент открывает комментарии так: `/api/channels/{cid}/messages/{post}/discussion`
+        → `/api/groups/{gid}/threads/{root}/replies` → `/api/groups/{gid}/messages?message_ids=`.
+        Если на любом шаге пусто, приложение показывает «Этот пост был удалён из группы для
+        обсуждения». Отчёт показывает, есть ли в базе сам корень и что вернёт точная ссылка.
+        """
+        import aiosqlite
+
+        lines = [PAGE_BUILD, "posts=0 with_root=0 roots_ok=0 linked_groups=0"]
+        if db_path is None:
+            lines.append("no database path")
+            return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
+        rows: list[Any] = []
+        linked = 0
+        try:
+            async with aiosqlite.connect(db_path()) as db:
+                try:
+                    cur = await db.execute("SELECT COUNT(*) FROM channel_discussion_groups")
+                    linked = int((await cur.fetchone())[0])
+                except Exception:  # noqa: BLE001 - таблицы может не быть
+                    linked = 0
+                cur = await db.execute(
+                    "SELECT channel_id,post_id,group_id,root_message_id "
+                    "FROM channel_post_discussions ORDER BY post_id DESC LIMIT 40"
+                )
+                rows = list(await cur.fetchall())
+        except Exception as error:  # noqa: BLE001 - отчёт не должен падать
+            lines.append("db error: %s" % error)
+            return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
+
+        def floor_query(db: Any, group_id: int, uid: int) -> str:
+            return (
+                "SELECT COALESCE(MAX(m.id),0) FROM group_messages m JOIN group_members gm "
+                "ON gm.group_id=m.group_id AND gm.telegram_id=? "
+                "WHERE m.group_id=? AND m.created_at<gm.joined_at"
+            ), (uid, group_id)
+
+        ok = 0
+        details: list[str] = []
+        async with aiosqlite.connect(db_path()) as db:
+            for channel_id, post_id, group_id, root_id in rows:
+                channel_id, post_id = int(channel_id), int(post_id)
+                group_id, root_id = int(group_id), int(root_id)
+                cur = await db.execute(
+                    "SELECT id,topic_id,send_as_id,created_at,group_id FROM group_messages "
+                    "WHERE id=? AND group_id=?",
+                    (root_id, group_id),
+                )
+                root_row = await cur.fetchone()
+                cur = await db.execute(
+                    "SELECT COUNT(*) FROM channel_post_comments WHERE channel_id=? AND post_id=?",
+                    (channel_id, post_id),
+                )
+                comments = int((await cur.fetchone())[0])
+                cur = await db.execute(
+                    "SELECT author_telegram_id FROM channel_messages WHERE channel_id=? AND id=?",
+                    (channel_id, post_id),
+                )
+                author_row = await cur.fetchone()
+                author = int(author_row[0]) if author_row else 0
+                cur = await db.execute("SELECT pre_history_hidden FROM chat_groups WHERE id=?",
+                                       (group_id,))
+                hidden_row = await cur.fetchone()
+                hidden = int(hidden_row[0]) if hidden_row else 0
+                sql, args = floor_query(db, group_id, author)
+                cur = await db.execute(sql, args)
+                floor_author = int((await cur.fetchone())[0])
+                if root_row is not None:
+                    ok += 1
+                details.append(
+                    "ch=%d post=%d group=%d root=%d row=%s topic=%s send_as=%s comments=%d "
+                    "pre_history=%d floor_author=%d"
+                    % (channel_id, post_id, group_id, root_id,
+                       "yes" if root_row is not None else "NO",
+                       "-" if root_row is None else str(root_row[1]),
+                       "-" if root_row is None else str(root_row[2]),
+                       comments, hidden, floor_author)
+                )
+                if root_row is not None and int(root_row[4]) != group_id:
+                    details[-1] += " root_in_other_group=yes"
+        lines[1] = "posts=%d with_root=%d roots_ok=%d linked_groups=%d" % (
+            len(rows), len(rows), ok, linked)
+        lines.extend(details)
+        if not details:
+            lines.append("no discussion roots yet")
+        return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
+
     @router.get("/fragment/health", include_in_schema=False)
     async def fragment_health() -> dict[str, object]:
         return {
