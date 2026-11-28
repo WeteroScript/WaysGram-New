@@ -160,10 +160,11 @@
     position: absolute; inset: 0; z-index: 0; pointer-events: none;
     visibility: hidden; opacity: 0; transition: opacity .15s ease;
     -webkit-mask-repeat: repeat; mask-repeat: repeat;
-    -webkit-mask-size: 42px 42px; mask-size: 42px 42px;
+    -webkit-mask-size: 26px 26px; mask-size: 26px 26px;
     -webkit-mask-position: center; mask-position: center; mask-mode: alpha;
   }
-  .pattern-texture.active { visibility: visible; opacity: .22; }
+  .pattern-texture.active { visibility: visible; opacity: .16; }
+  .big-art .pattern-texture.active { opacity: .22; }
   .tile .model-art, .big-art .model-art {
     position: absolute; inset: 5%; display: flex; align-items: center; justify-content: center;
     visibility: hidden; opacity: 0; transition: opacity .15s ease; z-index: 2;
@@ -203,12 +204,6 @@
   }
   .currency-field .currency-icon .ico { margin: 0; width: 100%; height: 100%; }
   .currency-field select.field { padding-left: 38px; }
-  .diag {
-    margin: 8px 12px 0; padding: 8px 10px; border-radius: 10px;
-    background: var(--card); color: var(--muted); border: 1px solid var(--line);
-    font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
-    white-space: pre-wrap; word-break: break-word;
-  }
 
   /* Страница лота */
   .detail-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px 2px; }
@@ -311,6 +306,49 @@
   }
   .empty { color: var(--muted); font-size: 13px; padding: 14px 16px; }
   .skeleton { color: var(--muted); font-size: 13px; padding: 14px 16px; }
+  /* Подтверждение действий: одно окно для покупки, вывода и снятия лота. */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 60; display: flex; align-items: center;
+    justify-content: center; padding: 24px; background: rgba(0, 0, 0, .55);
+    animation: wg-fade .16s ease-out;
+    -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+  }
+  .modal {
+    width: 100%; max-width: 320px; border-radius: 14px; padding: 18px 16px 12px;
+    background: var(--card); box-shadow: 0 18px 48px rgba(0, 0, 0, .45);
+    animation: wg-pop .2s cubic-bezier(.2, .9, .3, 1.15);
+  }
+  .modal h3 { font-size: 16px; font-weight: 700; }
+  .modal .modal-detail {
+    margin-top: 8px; font-size: 14px; color: var(--muted); word-break: break-word;
+  }
+  .modal .modal-actions { display: flex; gap: 8px; margin-top: 16px; }
+  .modal .modal-actions button {
+    flex: 1; height: 42px; border-radius: 10px; font-size: 15px; font-weight: 600;
+  }
+  .modal .modal-cancel { background: var(--line); color: var(--text); }
+  .modal .modal-ok { background: var(--blue); color: #fff; }
+  .modal .modal-ok.danger { background: #d9534f; }
+
+  @keyframes wg-fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes wg-fade-up {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes wg-pop {
+    from { opacity: 0; transform: scale(.94); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  /* Анимации вкладок, списков и всплывающих окон. */
+  .view:not([hidden]) { animation: wg-fade-up .2s ease-out; }
+  .card, .trow, .tile, .inventory-item { animation: wg-fade-up .18s ease-out both; }
+  .choice-menu { animation: wg-pop .16s ease-out; }
+  .toast:not([hidden]) { animation: wg-fade-up .18s ease-out; }
+  @media (prefers-reduced-motion: reduce) {
+    .view:not([hidden]), .card, .trow, .tile, .inventory-item, .choice-menu,
+    .toast:not([hidden]), .modal, .modal-backdrop { animation: none; }
+  }
+
 </style>
 <script defer src="/fragment/assets/pako_inflate.min.js"></script>
 <script defer src="/fragment/assets/lottie_light.min.js"></script>
@@ -336,21 +374,12 @@
           stroke-linejoin="round"/>
   </symbol>
   <symbol id="i-gram" viewBox="0 0 24 24">
-    <linearGradient id="i-gram-fill" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#8ae6ff"/>
-      <stop offset=".45" stop-color="#33a2ff"/>
-      <stop offset="1" stop-color="#1b45c8"/>
-    </linearGradient>
-    <path d="M8.60 3.60 H15.40 L21.40 9.40 L12 20.60 L2.60 9.40 Z" fill="url(#i-gram-fill)"/>
-    <path d="M2.60 9.40 H21.40 L12 20.60 Z" fill="#0d2f9a" opacity=".28"/>
-    <path d="M8.60 3.60 H15.40 L14.10 9.40 H9.90 Z" fill="#ffffff" opacity=".45"/>
-    <path d="M9.90 9.40 L12 20.60 L2.60 9.40 Z" fill="#ffffff" opacity=".16"/>
-    <path d="M8.60 3.60 H15.40 L21.40 9.40 L12 20.60 L2.60 9.40 Z"
-          fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.1"
-          stroke-linejoin="round"/>
-    <path d="M2.60 9.40 H21.40 M8.60 3.60 L9.90 9.40 M15.40 3.60 L14.10 9.40"
-          fill="none" stroke="#ffffff" stroke-opacity=".38" stroke-width=".9"
-          stroke-linejoin="round"/>
+    <path d="M7.9 5.6 H16.1 L20.5 10.5 L12 20.3 L3.5 10.5 Z"
+          fill="#ffffff" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"
+          stroke-linecap="round"/>
+    <path d="M12 7.0 C12.55 9.4 13.45 10.3 15.85 10.85 C13.45 11.4 12.55 12.3 12 14.7
+             C11.45 12.3 10.55 11.4 8.15 10.85 C10.55 10.3 11.45 9.4 12 7.0 Z"
+          fill="#3390ec"/>
   </symbol>
 </svg>
 <header class="brand">
@@ -467,7 +496,6 @@
   /* Официальные палитры фонов по имени трейта. Таблицу вшивает сервер прямо в страницу,
      поэтому первая же отрисовка красит фон правильно даже без запроса; /api/gift-backdrops
      лишь обновляет её, если каталог поменялся без перезапуска. */
-  var PAGE_STAMP = "__PAGE_STAMP__";
   var backdropPalettes = (window.__WAYSGRAM_BACKDROPS__ && typeof window.__WAYSGRAM_BACKDROPS__ === "object")
     ? window.__WAYSGRAM_BACKDROPS__ : {};
   var artCache = {};
@@ -497,6 +525,64 @@
     clearTimeout(toast.timer);
     toast.timer = setTimeout(function () { node.hidden = true; }, 2600);
   }
+
+  /* Окно подтверждения: возвращает промис с true/false. Заголовок берём из data-confirm,
+     подробность — из подписи самой кнопки: цена не дублируется в разметке и не разъедется. */
+  function confirmAction(title, detail, options) {
+    options = options || {};
+    return new Promise(function (resolve) {
+      var backdrop = document.createElement("div");
+      backdrop.className = "modal-backdrop";
+      backdrop.innerHTML = '<div class="modal" role="dialog" aria-modal="true">'
+        + "<h3></h3>"
+        + (detail ? '<div class="modal-detail"></div>' : "")
+        + '<div class="modal-actions">'
+        + '<button type="button" class="modal-cancel">Отмена</button>'
+        + '<button type="button" class="modal-ok' + (options.danger ? " danger" : "")
+        + '"></button></div></div>';
+      backdrop.querySelector("h3").textContent = title;
+      if (detail) { backdrop.querySelector(".modal-detail").textContent = detail; }
+      backdrop.querySelector(".modal-ok").textContent = options.ok || "Подтвердить";
+      function close(result) {
+        document.removeEventListener("keydown", onKey, true);
+        if (backdrop.parentNode) { backdrop.parentNode.removeChild(backdrop); }
+        resolve(result);
+      }
+      function onKey(event) {
+        if (event.key === "Escape") { event.preventDefault(); close(false); }
+      }
+      backdrop.querySelector(".modal-cancel").addEventListener("click", function () { close(false); });
+      backdrop.querySelector(".modal-ok").addEventListener("click", function () { close(true); });
+      backdrop.addEventListener("click", function (event) {
+        if (event.target === backdrop) { close(false); }
+      });
+      document.addEventListener("keydown", onKey, true);
+      document.body.appendChild(backdrop);
+      backdrop.querySelector(".modal-ok").focus();
+    });
+  }
+
+  /* Кнопки с data-confirm спрашивают подтверждение до действия: событие гасим в фазе
+     перехвата, а клик повторяем только после согласия — обработчики ниже не меняются. */
+  document.addEventListener("click", function (event) {
+    var node = event.target;
+    while (node && node !== document && !(node.dataset && node.dataset.confirm)) {
+      node = node.parentNode;
+    }
+    if (!node || node === document || !node.dataset || !node.dataset.confirm) { return; }
+    if (node.dataset.confirmed === "1") { delete node.dataset.confirmed; return; }
+    event.preventDefault();
+    event.stopPropagation();
+    var detail = String(node.textContent || "").replace(/\s+/g, " ").trim();
+    confirmAction(node.dataset.confirm, detail, {
+      ok: node.dataset.confirmOk || "Подтвердить",
+      danger: node.dataset.confirmDanger === "1"
+    }).then(function (agreed) {
+      if (!agreed) { return; }
+      node.dataset.confirmed = "1";
+      node.click();
+    });
+  }, true);
 
   function headers(extra) {
     var result = { "Accept": "application/json" };
@@ -965,9 +1051,10 @@
     return backdrop && typeof backdrop === "object" ? backdropColor(backdrop, "pattern_color") : "";
   }
 
-  function renderPatternTexture(item, node) {
+  function renderPatternTexture(item, node, tileSize) {
     var documentId = patternDocumentId(item);
     var color = patternColorFor(item);
+    var size = (tileSize || 26) + "px";
     var generation = modelRenderGeneration;
     if (!documentId || !color || !node) { return; }
     patternTextureAsset(item, documentId).then(function (textureUrl) {
@@ -979,8 +1066,8 @@
       node.style.maskImage = source;
       node.style.webkitMaskRepeat = "repeat";
       node.style.maskRepeat = "repeat";
-      node.style.webkitMaskSize = "42px 42px";
-      node.style.maskSize = "42px 42px";
+      node.style.webkitMaskSize = size + " " + size;
+      node.style.maskSize = size + " " + size;
       node.style.webkitMaskPosition = "center";
       node.style.maskPosition = "center";
       if (!node.style.webkitMaskImage && !node.style.maskImage) { return; }
@@ -994,16 +1081,19 @@
 
   function requestPatternTexture(item, node, eager) {
     if (!patternDocumentId(item) || !patternColorFor(item) || !node) { return; }
+    // В сетке узор мельче, на большой карточке лота — крупнее: так он читается как
+    // фактура, а не как несколько огромных ромбов.
+    var tileSize = eager ? 26 : 18;
     if (!eager && window.IntersectionObserver) {
       var observer = new IntersectionObserver(function (entries) {
         if (!entries.some(function (entry) { return entry.isIntersecting; })) { return; }
         observer.disconnect();
-        renderPatternTexture(item, node);
+        renderPatternTexture(item, node, tileSize);
       }, { rootMargin: "120px" });
       activeModelObservers.push(observer);
       observer.observe(node);
     } else {
-      renderPatternTexture(item, node);
+      renderPatternTexture(item, node, tileSize);
     }
   }
 
@@ -1188,7 +1278,9 @@
     html += "</div>";
 
     if (!mine && listed) {
-      html += '<button class="primary" id="buy">Купить за ' + priceLabel({ currency: saleCurrency }, price) + "</button>";
+      html += '<button class="primary" id="buy" data-confirm="Купить этот юзернейм?"'
+        + ' data-confirm-ok="Купить">Купить за '
+        + priceLabel({ currency: saleCurrency }, price) + "</button>";
     } else if (!mine && card.free) {
       html += '<button class="primary" id="claim">Занять за '
         + currencyIcon("stars")
@@ -1196,7 +1288,8 @@
     }
     if (mine) {
       if (listed) {
-        html += '<button class="primary" id="unlist">Снять с продажи</button>';
+        html += '<button class="primary" id="unlist" data-confirm="Снять лот с продажи?"'
+        + ' data-confirm-ok="Снять" data-confirm-danger="1">Снять с продажи</button>';
       } else if (card.frozen) {
         html += '<div class="card"><div class="label">После покупки имя можно будет перепродать через сутки.</div></div>';
       } else {
@@ -1412,7 +1505,8 @@
         + "</button>";
       return inventory
         ? '<div class="inventory-item">' + tile
-          + '<button class="inventory-withdraw" data-index="' + index + '">Вывести</button></div>'
+          + '<button class="inventory-withdraw" data-index="' + index + '"'
+          + ' data-confirm="Вывести подарок из Fragment?" data-confirm-ok="Вывести">Вывести</button></div>'
         : tile;
     }).join("");
 
@@ -1420,8 +1514,9 @@
       var item = items[Number(tile.dataset.index)];
       var img = tile.querySelector("img");
       var emoji = tile.querySelector(".emoji");
+      // В инвентаре и на рынке карточка статичная: модель играет только внутри лота,
+      // иначе десяток анимаций в сетке греет телефон и мешает читать список.
       artwork(item.telegram_gift_id, img, emoji);
-      requestModelArtwork(item, tile.querySelector(".model-art"), img, emoji, false);
       requestPatternTexture(item, tile.querySelector(".pattern-texture"), false);
       tile.addEventListener("click", function () { openGift(item, owned); });
     });
@@ -1431,39 +1526,6 @@
         button.addEventListener("click", function () { withdrawGift(item, button); });
       });
     }
-  }
-
-  /* Временная диагностика карточки: показывает, что реально пришло в item и какие цвета
-     выбраны. Нужна, чтобы отличить «старая страница в WebView» от «чужие цвета в данных». */
-  function debugLines(item) {
-    if (!item) { return ""; }
-    var traits = (item.attributes && item.attributes.collectible_traits) || null;
-    var backdrop = traits && traits.backdrop;
-    var lines = [PAGE_STAMP];
-    if (!backdrop) {
-      lines.push("трейт фона: нет (item.attributes=" + (item.attributes ? "есть" : "нет") + ")");
-    } else if (typeof backdrop !== "object") {
-      lines.push("трейт фона — строка: " + JSON.stringify(backdrop));
-    } else {
-      var name = String(backdrop.name == null ? "" : backdrop.name);
-      var codes = [];
-      for (var i = 0; i < name.length; i++) { codes.push(name.charCodeAt(i)); }
-      lines.push("name=" + JSON.stringify(name) + " codes=" + codes.join(","));
-      lines.push("трейт: c=" + backdropColor(backdrop, "center_color")
-        + " e=" + backdropColor(backdrop, "edge_color")
-        + " p=" + backdropColor(backdrop, "pattern_color"));
-      var palette = paletteFor(backdrop);
-      lines.push("палитра: " + (palette
-        ? "есть c=" + colorHex(palette.center_color) + " e=" + colorHex(palette.edge_color)
-          + " p=" + colorHex(palette.pattern_color)
-        : "НЕТ (ключ «" + backdropKey(name) + "»)"));
-      lines.push("colorFor=" + colorFor(item));
-      lines.push("pattern=" + (patternColorFor(item) || "нет"));
-    }
-    lines.push("модель=" + (modelDocumentId(item) ? "да" : "нет")
-      + " узор=" + (patternDocumentId(item) ? "да" : "нет")
-      + " таблица палитр=" + Object.keys(backdropPalettes).length);
-    return '<pre class="diag">' + esc(lines.join("\n")) + "</pre>";
   }
 
   function openGift(item, owned) {
@@ -1499,28 +1561,31 @@
       rows += kv("Фон", trait(traits, "backdrop"));
     }
     if (rows) { html += '<div class="card">' + rows + "</div>"; }
-    html += debugLines(item);
 
     if (fragmentInventory) {
       if (item.is_listed) {
         html += '<div class="card"><div class="label">Цена лота</div><div class="value big">'
           + priceLabel(item) + "</div></div>"
-          + '<button class="primary" id="unlist-gift">Снять с продажи</button>';
+          + '<button class="primary" id="unlist-gift" data-confirm="Снять лот с продажи?"'
+          + ' data-confirm-ok="Снять" data-confirm-danger="1">Снять с продажи</button>';
       } else {
         html += '<div class="card"><div class="label">Цена продажи</div>'
           + currencyField("sell-currency", item.currency)
           + '<input class="field" id="sell-price" inputmode="numeric" placeholder="Сумма"></div>'
           + '<button class="primary" id="sell-gift">Продать</button>';
       }
-      html += '<button class="primary" id="withdraw-gift">Вывести</button>';
+      html += '<button class="primary" id="withdraw-gift"'
+        + ' data-confirm="Вывести подарок из Fragment?" data-confirm-ok="Вывести">Вывести</button>';
     } else if (!owned) {
       html += '<div class="card"><div class="label">Цена продажи</div>'
         + '<div class="value big">' + priceLabel(item) + "</div></div>"
-        + '<button class="primary" id="buy-gift">Купить за ' + priceLabel(item) + "</button>";
+        + '<button class="primary" id="buy-gift" data-confirm="Купить этот подарок?"'
+          + ' data-confirm-ok="Купить">Купить за ' + priceLabel(item) + "</button>";
     } else if (item.is_listed) {
       html += '<div class="card"><div class="label">Цена лота</div><div class="value big">'
         + priceLabel(item) + "</div></div>"
-        + '<button class="primary" id="unlist-gift">Снять с продажи</button>';
+        + '<button class="primary" id="unlist-gift" data-confirm="Снять лот с продажи?"'
+          + ' data-confirm-ok="Снять" data-confirm-danger="1">Снять с продажи</button>';
     } else {
       html += '<div class="card"><div class="label">Цена продажи</div>'
         + currencyField("sell-currency", item.currency)

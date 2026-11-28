@@ -26,7 +26,7 @@ PAGE_PATH = STATIC_DIR / "fragment.html"
 #: Подставляются в страницу при отдаче: палитры фонов и штамп сборки страницы.
 PALETTES_MARKER = "/*__BACKDROP_PALETTES__*/{}"
 STAMP_MARKER = "__PAGE_STAMP__"
-PAGE_BUILD = "Fragment · 28.11.2026 · diag2"
+PAGE_BUILD = "Fragment · 28.11.2026 · r2"
 
 ASSETS = {
     "lottie_light.min.js": "application/javascript",
@@ -44,7 +44,7 @@ def render_page() -> str:
     page = PAGE_PATH.read_text(encoding="utf-8")
     palettes = json.dumps(gift_upgrades.backdrop_palettes(), ensure_ascii=False)
     page = page.replace(PALETTES_MARKER, palettes, 1)
-    page = page.replace(STAMP_MARKER, PAGE_BUILD)
+    page = page.replace(STAMP_MARKER, PAGE_BUILD, 1)
     return page
 
 

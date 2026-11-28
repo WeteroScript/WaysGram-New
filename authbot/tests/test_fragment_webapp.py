@@ -246,20 +246,18 @@ def test_backdrop_report_is_plain_text_and_shows_codepoints(env) -> None:
     run(scenario())
 
 
-def test_detail_card_shows_the_backdrop_diagnostics(env) -> None:
-    """Карточка лота печатает, что пришло в item: это отличит старую страницу от чужих цветов."""
+def test_gift_card_has_no_debug_text(env) -> None:
+    """Отладочный блок снимался после проверки: в карточке лота лишнего текста нет."""
     path, app = env
 
     async def scenario() -> None:
         async with await client_for(app) as client:
             body = (await client.get("/fragment")).text
-            assert "function debugLines(item)" in body
-            assert 'class="diag"' in body
-            for marker in ("codes=", "палитра: ", "colorFor=", "pattern=", "таблица палитр="):
-                assert marker in body, marker
-            # Штамп подставлен и в подсказку, и в отладочную строку.
-            assert body.count("Fragment · 28.11.2026 · diag2") == 2
+            assert "debugLines" not in body
+            assert 'class="diag"' not in body
             assert "__PAGE_STAMP__" not in body
+            # Штамп остался один — в подсказке под вкладками.
+            assert body.count("Fragment · 28.11.2026 · r2") == 1
 
     run(scenario())
 
@@ -324,3 +322,91 @@ def test_color_hex_converts_numbers_and_keeps_short_hex() -> None:
     assert json.loads(result.stdout) == [
         "#0e0f0f", "#363738", "#ffffff", "#000000", "#fff", "#0e0f0f", "", "", "#6c6868",
     ]
+
+
+def test_grids_do_not_play_the_model_animation(env) -> None:
+    """Модель играет только внутри лота: в сетке рынка и инвентаря карточки статичные."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            body = (await client.get("/fragment")).text
+            grid = body[body.index("function drawGrid"):body.index("function withdrawGift")]
+            assert "requestModelArtwork(item, tile" not in grid
+            assert "artwork(item.telegram_gift_id, img, emoji)" in grid
+            assert 'requestPatternTexture(item, tile.querySelector(".pattern-texture"), false)' in grid
+            # В карточке лота модель по-прежнему запускается.
+            detail = body[body.index("function openGift(item, owned)"):]
+            assert "requestModelArtwork(item, detailArt" in detail
+
+    run(scenario())
+
+
+def test_pattern_texture_is_smaller_than_before(env) -> None:
+    """Узор — фактура: 26 px на карточке лота и 18 px в сетке вместо прежних 42 px."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            body = (await client.get("/fragment")).text
+            assert "var tileSize = eager ? 26 : 18;" in body
+            assert 'maskSize = size + " " + size' in body
+            assert '"42px 42px"' not in body
+
+    run(scenario())
+
+
+def test_actions_ask_for_confirmation(env) -> None:
+    """«Купить», «Вывести» и «Снять с продажи» сначала спрашивают подтверждение."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            body = (await client.get("/fragment")).text
+            assert "function confirmAction(title, detail, options)" in body
+            assert 'document.addEventListener("click"' in body
+            for title in ("Купить этот подарок?", "Купить этот юзернейм?",
+                          "Вывести подарок из Fragment?", "Снять лот с продажи?"):
+                assert title in body, title
+            # Метка стоит на всех кнопках, которые меняют деньги и владение.
+            assert body.count("data-confirm=") >= 6
+            for button in ("buy", "buy-gift", "withdraw-gift", "unlist", "unlist-gift",
+                           "inventory-withdraw"):
+                marker = ('class="inventory-withdraw"' if button == "inventory-withdraw"
+                          else 'id="' + button + '"')
+                index = body.index(marker)
+                window = body[index:index + 260]
+                assert "data-confirm" in window, button
+
+    run(scenario())
+
+
+def test_views_and_modals_are_animated(env) -> None:
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            body = (await client.get("/fragment")).text
+            for rule in ("@keyframes wg-fade", "@keyframes wg-fade-up", "@keyframes wg-pop",
+                         ".view:not([hidden]) { animation:", ".modal {", ".modal-backdrop {",
+                         "prefers-reduced-motion"):
+                assert rule in body, rule
+
+    run(scenario())
+
+
+def test_gram_icon_is_a_white_diamond_with_a_blue_sparkle(env) -> None:
+    """Gram — как на скриншоте: белый камень и синяя четырёхлучевая искра."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            body = (await client.get("/fragment")).text
+            symbol = body[body.index('<symbol id="i-gram"'):]
+            symbol = symbol[:symbol.index("</symbol>")]
+            assert 'fill="#ffffff"' in symbol
+            assert "#3390ec" in symbol
+            # Искра — одна фигура с четырьмя лучами (кривые, а не ромб).
+            assert symbol.count("C") >= 4
+
+    run(scenario())
