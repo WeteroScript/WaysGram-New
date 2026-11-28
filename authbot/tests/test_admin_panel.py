@@ -1322,3 +1322,30 @@ def test_givenft_suggests_similar_collection_names(panel, monkeypatch) -> None:
     body = message.sent[-1][0]
     assert "Не нашёл коллекцию «Sakurae»" in body, body
     assert "Похожие названия" in body and "Sakura Flower" in body
+
+
+def test_givenft_matches_a_glued_catalogue_name(panel, monkeypatch) -> None:
+    """Названия из имён стикерсетов склеены: «cozygifts» тоже должна находиться."""
+    _prepare_receiver()
+    catalog = [{"source": "telegram", "id": "1", "name": "cozygifts"}]
+    options = {"model": [{"name": "Galaxy Bear", "document_id": 11}]}
+
+    async def fake_catalog():
+        return catalog
+
+    async def fake_options(_db, _gift):
+        return options
+
+    granted: list[dict] = []
+
+    async def fake_grant(_actor, payload, quantity):
+        granted.append({**payload, "quantity": quantity})
+
+    monkeypatch.setattr(bot_module, "admin_grant_catalog", fake_catalog)
+    monkeypatch.setattr(bot_module, "admin_nft_options", fake_options)
+    monkeypatch.setattr(bot_module, "admin_grant_gifts", fake_grant)
+    message = Msg('/givenft @nft_receiver Cozy "Galaxy Bear"')
+    run(bot_module.givenft_handler(message))
+    body = message.sent[-1][0]
+    assert "Выдано: cozygifts" in body, body
+    assert granted[0]["selected"]["model"]["name"] == "Galaxy Bear"

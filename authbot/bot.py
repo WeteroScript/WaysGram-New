@@ -2719,6 +2719,26 @@ def _prefix_length(words: list[str], phrase: str) -> int:
     return matched
 
 
+def _glued_prefix_length(words: list[str], phrase: str) -> int:
+    """Как у _prefix_length, но без пробелов: «Cozy» находит коллекцию «cozygifts».
+
+    Названия приходят из имён стикерсетов, где слова склеены, поэтому сравнение
+    по словам такой каталожный вариант не ловит.
+    """
+    target = "".join(key for key in (_token_key(word) for word in str(phrase or "").split()) if key)
+    if not target:
+        return 0
+    glued = ""
+    for index, word in enumerate(words, start=1):
+        glued += _token_key(word)
+        if target == glued:
+            return index
+        if not target.startswith(glued):
+            return 0
+    # Запрос короче названия: «Cozy» против «cozygifts» — этого достаточно.
+    return len(words) if glued and target.startswith(glued) else 0
+
+
 def _unknown_gift_message(rest: str, catalog: list[dict[str, Any]]) -> str:
     """Подсказка вместо сухого «не нашёл»: что из каталога похоже на введённое."""
     import difflib
@@ -2726,7 +2746,8 @@ def _unknown_gift_message(rest: str, catalog: list[dict[str, Any]]) -> str:
     names = [str(item.get("name") or "").strip() for item in catalog]
     names = [name for name in names if name]
     first = (rest.split() or [""])[0]
-    hints = [name for name in names if first and _prefix_length([first], name)]
+    hints = [name for name in names
+             if first and (_prefix_length([first], name) or _glued_prefix_length([first], name))]
     if not hints:
         hints = difflib.get_close_matches(first, names, n=5, cutoff=0.6)
     lines = [f"Не нашёл коллекцию «{first}» в каталоге." if first
@@ -2789,6 +2810,11 @@ async def admin_parse_givenft(request: str) -> dict[str, Any]:
                 ranked.append((3, window[1], candidate))
                 continue
             matched = _prefix_length(words, name)
+            if not matched:
+                for length in range(len(words), 0, -1):
+                    matched = _glued_prefix_length(words[:length], name)
+                    if matched:
+                        break
             if matched:
                 ranked.append((1, matched, candidate))
         ranked.sort(key=lambda item: (-item[0], -item[1], len(str(item[2]["name"]))))
