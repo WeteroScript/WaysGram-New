@@ -244,3 +244,21 @@ def test_backdrop_report_is_plain_text_and_shows_codepoints(env) -> None:
             assert "no collectible rows with a backdrop name" in body
 
     run(scenario())
+
+
+def test_detail_card_shows_the_backdrop_diagnostics(env) -> None:
+    """Карточка лота печатает, что пришло в item: это отличит старую страницу от чужих цветов."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            body = (await client.get("/fragment")).text
+            assert "function debugLines(item)" in body
+            assert 'class="diag"' in body
+            for marker in ("codes=", "палитра: ", "colorFor=", "pattern=", "таблица палитр="):
+                assert marker in body, marker
+            # Штамп подставлен и в подсказку, и в отладочную строку.
+            assert body.count("Fragment · 28.11.2026 · diag1") == 2
+            assert "__PAGE_STAMP__" not in body
+
+    run(scenario())

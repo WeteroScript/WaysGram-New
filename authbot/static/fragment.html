@@ -189,6 +189,12 @@
   .inventory-withdraw[disabled] { opacity: .5; }
 
   .hint { margin: 6px 12px; }
+  .diag {
+    margin: 8px 12px 0; padding: 8px 10px; border-radius: 10px;
+    background: var(--card); color: var(--muted); border: 1px solid var(--line);
+    font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: pre-wrap; word-break: break-word;
+  }
 
   /* Страница лота */
   .detail-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px 2px; }
@@ -410,6 +416,7 @@
   /* Официальные палитры фонов по имени трейта. Таблицу вшивает сервер прямо в страницу,
      поэтому первая же отрисовка красит фон правильно даже без запроса; /api/gift-backdrops
      лишь обновляет её, если каталог поменялся без перезапуска. */
+  var PAGE_STAMP = "__PAGE_STAMP__";
   var backdropPalettes = (window.__WAYSGRAM_BACKDROPS__ && typeof window.__WAYSGRAM_BACKDROPS__ === "object")
     ? window.__WAYSGRAM_BACKDROPS__ : {};
   var artCache = {};
@@ -456,7 +463,10 @@
     options = options || {};
     var init = {
       method: options.method || "GET",
-      headers: headers(options.idempotency ? { "Idempotency-Key": options.idempotency } : null)
+      headers: headers(options.idempotency ? { "Idempotency-Key": options.idempotency } : null),
+      // Ответы /api не помечены no-store на сервере: без этого WebView может отдать
+      // инвентарь из своего кэша, и карточка показывает цвета, которых уже нет в базе.
+      cache: "no-store"
     };
     if (options.body !== undefined) {
       init.headers["Content-Type"] = "application/json; charset=utf-8";
@@ -1330,6 +1340,39 @@
     }
   }
 
+  /* Временная диагностика карточки: показывает, что реально пришло в item и какие цвета
+     выбраны. Нужна, чтобы отличить «старая страница в WebView» от «чужие цвета в данных». */
+  function debugLines(item) {
+    if (!item) { return ""; }
+    var traits = (item.attributes && item.attributes.collectible_traits) || null;
+    var backdrop = traits && traits.backdrop;
+    var lines = [PAGE_STAMP];
+    if (!backdrop) {
+      lines.push("трейт фона: нет (item.attributes=" + (item.attributes ? "есть" : "нет") + ")");
+    } else if (typeof backdrop !== "object") {
+      lines.push("трейт фона — строка: " + JSON.stringify(backdrop));
+    } else {
+      var name = String(backdrop.name == null ? "" : backdrop.name);
+      var codes = [];
+      for (var i = 0; i < name.length; i++) { codes.push(name.charCodeAt(i)); }
+      lines.push("name=" + JSON.stringify(name) + " codes=" + codes.join(","));
+      lines.push("трейт: c=" + backdropColor(backdrop, "center_color")
+        + " e=" + backdropColor(backdrop, "edge_color")
+        + " p=" + backdropColor(backdrop, "pattern_color"));
+      var palette = paletteFor(backdrop);
+      lines.push("палитра: " + (palette
+        ? "есть c=" + colorHex(palette.center_color) + " e=" + colorHex(palette.edge_color)
+          + " p=" + colorHex(palette.pattern_color)
+        : "НЕТ (ключ «" + backdropKey(name) + "»)"));
+      lines.push("colorFor=" + colorFor(item));
+      lines.push("pattern=" + (patternColorFor(item) || "нет"));
+    }
+    lines.push("модель=" + (modelDocumentId(item) ? "да" : "нет")
+      + " узор=" + (patternDocumentId(item) ? "да" : "нет")
+      + " таблица палитр=" + Object.keys(backdropPalettes).length);
+    return '<pre class="diag">' + esc(lines.join("\n")) + "</pre>";
+  }
+
   function openGift(item, owned) {
     var fragmentInventory = !!(item && item.fragment_inventory);
     var title = String(item.gift_name || "Подарок");
@@ -1363,6 +1406,7 @@
       rows += kv("Фон", trait(traits, "backdrop"));
     }
     if (rows) { html += '<div class="card">' + rows + "</div>"; }
+    html += debugLines(item);
 
     if (fragmentInventory) {
       if (item.is_listed) {
