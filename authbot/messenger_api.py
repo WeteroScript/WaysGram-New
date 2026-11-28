@@ -3635,10 +3635,10 @@ def build_messenger_router(
     admin_id: int | None = None,
 ) -> APIRouter:
     router = APIRouter()
-    # Mini app «Fragment» регистрируется первым: ниже есть catch-all `/{share_code}`,
-    # и он бы перехватил `/fragment`.
-    fragment_webapp.register_routes(router)
     db_path = database_path if callable(database_path) else lambda: database_path
+    # Mini app «Fragment» регистрируется первым: ниже есть catch-all `/{share_code}`,
+    # и он бы перехватил `/fragment`. Ей нужен путь к базе — только для отчёта о фонах.
+    fragment_webapp.register_routes(router, db_path=db_path)
     telegram_gift_sync_lock = asyncio.Lock()
     fcm_access_token_cache: dict[str, Any] = {}
     fcm_access_token_lock = asyncio.Lock()

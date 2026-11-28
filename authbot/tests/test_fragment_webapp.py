@@ -227,3 +227,20 @@ def test_page_drops_invisible_characters_when_matching_a_palette() -> None:
     # «Black» промахивается мимо таблицы и карточка красится цветами записи.
     assert "normalize(\"NFKC\")" in body
     assert "replace(/[^0-9a-zа-я\\s]+/gi, \"\")" in body
+
+
+def test_backdrop_report_is_plain_text_and_shows_codepoints(env) -> None:
+    """Отчёт нужен снаружи без токена: текст, а не JSON, и имя посимвольно."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            response = await client.get("/fragment/backdrop-report")
+            assert response.status_code == 200, response.text
+            assert response.headers["content-type"].startswith("text/plain")
+            body = response.text
+            assert body.startswith("Fragment · 28.11.2026")
+            assert "backdrops=80" in body
+            assert "no collectible rows with a backdrop name" in body
+
+    run(scenario())

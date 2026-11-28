@@ -762,6 +762,59 @@ def test_palette_repaints_a_row_with_foreign_colours_by_name_alone() -> None:
     assert gift_upgrades.align_backdrop_to_palette({"name": "Неизвестный", "center_color": 1}) is False
 
 
+def test_backdrop_report_shows_what_is_stored(env) -> None:
+    """Отчёт `/fragment/backdrop-report` показывает имя посимвольно и статус палитры.
+
+    Устройство показывало лот с фоном «Black» маджентовым, и по внешнему виду записи
+    нельзя было понять, чьи это цвета и нет ли в имени невидимого символа. Отчёт читается
+    без токена (text/plain) и базу не меняет.
+    """
+    path, app = env
+    serial = "WG-000000000777"
+    name = "Black\u200b"
+    attributes = {
+        "collectible_traits": {
+            "model": {"name": "Gucci Leap", "document_id": 111},
+            "symbol": {"name": "Diamonds", "document_id": 222},
+            "backdrop": {
+                "name": name, "center_color": 0x7C2A58, "edge_color": 0x652548,
+                "pattern_color": 0x711E4C, "text_color": 0x000000,
+            },
+        },
+    }
+    with db_split.sqlite_connect(path) as db:
+        db.execute(
+            """INSERT INTO user_gifts
+               (serial_number,gift_name,owner_telegram_id,acquired_at,telegram_gift_id,
+                gift_emoji,upgrade_level,attributes_json)
+               VALUES(?,?,101,?,?,?,?,?)""",
+            (serial, "Plush Pepe", int(time.time()), "5936013938331222567", "🐸", 1,
+             json.dumps(attributes, ensure_ascii=False)),
+        )
+        db.commit()
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            response = await client.get("/fragment/backdrop-report")
+            assert response.status_code == 200, response.text
+            body = response.text
+            assert body.startswith("Fragment · 28.11.2026")
+            line = next(row for row in body.splitlines() if row.startswith("backdrop="))
+            assert "codes=[66,108,97,99,107,8203]" in line
+            assert "palette=yes" in line
+            assert "stored_center=%d" % 0x7C2A58 in line  # то, что лежит в строке
+            assert "palette_center=3553080" in line  # 0x363738 — официальный «Black»
+            assert "count=1" in line
+
+    run(scenario())
+    with db_split.sqlite_connect(path) as db:
+        stored = json.loads(db.execute(
+            "SELECT attributes_json FROM user_gifts WHERE serial_number=?", (serial,)
+        ).fetchone()[0])
+    # Отчёт только читает: цвета в строке не переписываются.
+    assert stored["collectible_traits"]["backdrop"]["center_color"] == 0x7C2A58
+
+
 def test_rolled_backdrop_colours_follow_the_pool_palette() -> None:
     """Цвета ролла берутся из официальной палитры записи с этим именем.
 

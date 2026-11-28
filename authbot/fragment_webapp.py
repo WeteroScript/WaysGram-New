@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 
 import gift_upgrades
 
@@ -47,7 +48,7 @@ def render_page() -> str:
     return page
 
 
-def register_routes(router: APIRouter) -> None:
+def register_routes(router: APIRouter, db_path: Any = None) -> None:
     """Отдаёт страницу mini app. Данные берутся обычными /api-методами."""
 
     @router.get("/fragment", include_in_schema=False)
@@ -76,6 +77,50 @@ def register_routes(router: APIRouter) -> None:
                 "X-Content-Type-Options": "nosniff",
             },
         )
+
+    @router.get("/fragment/backdrop-report", include_in_schema=False)
+    async def fragment_backdrop_report() -> PlainTextResponse:
+        """Текст (а не JSON) — чтобы отчёт читался снаружи без токена.
+
+        Показывает, что реально лежит в сохранённых трейтах фона: имя посимвольно
+        (невидимые спутники видны как коды), совпала ли палитра и сколько таких строк.
+        Ничего не меняет в базе: только читает.
+        """
+        palettes = gift_upgrades.backdrop_palettes()
+        lines = [PAGE_BUILD, "backdrops=%d rows=%d" % (len(palettes), 0)]
+        rows: list[Any] = []
+        if db_path is not None:
+            import aiosqlite
+
+            try:
+                async with aiosqlite.connect(db_path()) as db:
+                    cur = await db.execute(
+                        """SELECT json_extract(attributes_json,'$.collectible_traits.backdrop.name')
+                                  AS name,
+                                  json_extract(attributes_json,'$.collectible_traits.backdrop.center_color')
+                                  AS center,
+                                  COUNT(*)
+                           FROM user_gifts
+                           WHERE json_valid(attributes_json)
+                             AND json_type(attributes_json,
+                                           '$.collectible_traits.backdrop.name')='text'
+                           GROUP BY name, center ORDER BY name"""
+                    )
+                    rows = list(await cur.fetchall())
+            except Exception as error:  # noqa: BLE001 - отчёт не должен падать
+                lines.append("db error: %s" % error)
+        lines[1] = lines[1].replace("rows=0", "rows=%d" % sum(int(row[2] or 0) for row in rows))
+        for name, center, count in rows:
+            name = str(name or "")
+            palette = palettes.get(gift_upgrades.palette_key(name)) or {}
+            codes = ",".join(str(ord(character)) for character in name)
+            lines.append(
+                "backdrop=%r codes=[%s] count=%s stored_center=%s palette=%s palette_center=%s"
+                % (name, codes, count, center, "yes" if palette else "NO", palette.get("center_color"))
+            )
+        if not rows:
+            lines.append("no collectible rows with a backdrop name")
+        return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
 
     @router.get("/fragment/health", include_in_schema=False)
     async def fragment_health() -> dict[str, object]:
