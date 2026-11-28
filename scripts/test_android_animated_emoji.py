@@ -101,5 +101,15 @@ class AnimatedEmojiBehaviourChecks(unittest.TestCase):
         self.assertIn("ALIAS", emoji)
 
 
+    def test_single_emoji_does_not_restart_over_itself(self):
+        """Один эмодзи в сообщении — один рисующий объект.
+
+        Правка жила только в зеркале android-source/ и не попадала в архив, из которого
+        собирается APK, поэтому эффект продолжал «дёргаться». Проверяем именно архив.
+        """
+        overlay = self.source("ui/EmojiAnimationsOverlay.java")
+        self.assertIn("boolean sameEmojiOnThisMessage = false;", overlay)
+        self.assertIn("sameEmojiOnThisMessage = true;", overlay)
+
 if __name__ == "__main__":
     unittest.main()
