@@ -10689,6 +10689,8 @@ def build_messenger_router(
                           EXISTS(SELECT 1 FROM active_channel_members cm WHERE cm.channel_id=ch.id AND cm.telegram_id=?) AS is_member,
                           COALESCE((SELECT rm.last_read_id FROM read_markers rm
                                     WHERE rm.telegram_id=? AND rm.scope='channel' AND rm.peer_id=ch.id),0) AS last_read_id,
+                          (SELECT d.group_id FROM channel_discussion_groups d
+                           WHERE d.channel_id=ch.id) AS discussion_group_id,
                           (SELECT COUNT(*) FROM channel_messages z
                            WHERE z.channel_id=ch.id AND z.author_telegram_id<>?
                              AND z.id>COALESCE((SELECT rm.last_read_id FROM read_markers rm

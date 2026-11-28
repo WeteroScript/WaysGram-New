@@ -337,3 +337,44 @@ def test_startup_restores_missing_discussion_roots(env) -> None:
             assert [item["id"] for item in messages.json()["messages"]] == [root]
 
     run(scenario())
+
+
+def test_channel_list_exposes_discussion_group(env) -> None:
+    """Список каналов отдаёт discussion_group_id.
+
+    Клиент строит объект канала из /api/channels и включает «Комментарии» только когда
+    у канала есть связанная группа. Без этого поля кнопка «прокомментировать» пропадала
+    после перезахода в канал, хотя профиль канала (/api/channels/{id}) её отдавал.
+    """
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            owner = headers(101)
+            channel = await client.post(
+                "/api/channels", headers=owner,
+                json={"title": "Listed discussion", "username": "listed_discussion", "is_public": True},
+            )
+            assert channel.status_code == 201, channel.text
+            cid = channel.json()["id"]
+
+            listing = await client.get("/api/channels", headers=owner)
+            assert listing.status_code == 200, listing.text
+            row = next(item for item in listing.json()["channels"] if item["id"] == cid)
+            profile = await client.get(f"/api/channels/{cid}", headers=owner)
+            expected = profile.json().get("discussion_group_id") or 0
+            assert row.get("discussion_group_id", 0) == expected
+
+            group = await client.post("/api/groups", headers=owner, json={"title": "Listed chat"})
+            assert group.status_code == 201, group.text
+            gid = group.json()["id"]
+            linked = await client.put(f"/api/channels/{cid}/discussion-group", headers=owner,
+                                      json={"group_id": gid})
+            assert linked.status_code == 200, linked.text
+
+            listing = await client.get("/api/channels", headers=owner)
+            row = next(item for item in listing.json()["channels"] if item["id"] == cid)
+            assert row["discussion_group_id"] == gid
+            assert gid > 0
+
+    run(scenario())
