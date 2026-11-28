@@ -1,8 +1,10 @@
 import asyncio
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import aiosqlite
 import pytest
 from cryptography.fernet import Fernet
 
@@ -815,7 +817,10 @@ def test_find_waysgram_account_and_grant_telegram_gifts(panel) -> None:
     assert "Выдать подарок" in str(press(f"wgadm:user:{user_id}").sent[0][1])
 
     page = press(f"wgadm:grant:{user_id}")
-    assert "всего 13" in page.sent[0][0] and "не меняет остатки" in page.sent[0][0]
+    # 13 Telegram-подарков из каталога плюс наш собственный Mellstroy.
+    assert "всего 14" in page.sent[0][0] and "не меняет остатки" in page.sent[0][0]
+    # Mellstroy попадает в каталог выдачи (вторая страница, поэтому смотрим состояние).
+    assert any(gift["name"] == "Mellstroy" for gift in bot_module.ADMIN_INPUT[ADMIN][1]["gifts"])
     state = bot_module.ADMIN_INPUT[ADMIN][1]
     token = state["token"]
     assert "Вперёд" in str(page.sent[0][1])
@@ -1042,3 +1047,201 @@ def test_admin_grants_nft_batch_with_selected_traits(panel):
     assert query(path, 'SELECT unique_num FROM gift_unique_numbers ORDER BY unique_num') == [(i,) for i in range(1, 151)]
     assert query(path, 'SELECT supply,sold FROM telegram_gift_prices WHERE gift_id=?', (gift_id,)) == [(2, 0)]
     assert query(path, "SELECT COUNT(*) FROM admin_logs WHERE action='nft_gift_grant'") == [(1,)]
+
+
+def test_admin_home_keeps_only_the_named_sections() -> None:
+    """Из главного меню убраны «Подарки», «Подарки WaysGram», «Аукционы» и «Админы»."""
+    markup = bot_module.admin_home_keyboard()
+    data = [button.callback_data for row in markup.inline_keyboard for button in row]
+    for removed in ("wgadm:gifts", "wgadm:wggifts", "wgadm:auctions", "wgadm:admins"):
+        assert removed not in data, removed
+    # Вход в подарки остался один — Telegram-подарки (там же Mellstroy).
+    assert "wgadm:tggifts" in data
+    assert "wgadm:addadmin" in data
+
+
+class EditMsg:
+    """Сообщение, которое умеет править себя: панель не должна слать новые сообщения."""
+
+    def __init__(self) -> None:
+        self.from_user = SimpleNamespace(id=ADMIN, username=None)
+        self.chat = SimpleNamespace(id=ADMIN, type="private")
+        self.sent: list[tuple[str, object]] = []
+        self.edits: list[tuple[str, object]] = []
+
+    async def edit_text(self, text, reply_markup=None, **kwargs):
+        self.edits.append((text, reply_markup))
+
+    async def answer(self, text, reply_markup=None, **kwargs):
+        self.sent.append((text, reply_markup))
+
+
+def test_admin_navigation_edits_the_same_message(panel) -> None:
+    message = EditMsg()
+    run(bot_module.admin_callback(Cb("wgadm:stats", message)))
+    assert message.edits, "панель должна править текущее сообщение"
+    assert not message.sent, message.sent
+
+
+def _prepare_receiver(name: str = "nft_receiver") -> int:
+    user_id = 880088
+    run(bot_module.ensure_system_account())
+    run(bot_module.ensure_account(user_id, "+15550880088", name, "Nft"))
+    return user_id
+
+
+def test_givenft_command_grants_an_nft_with_random_missing_layers(panel) -> None:
+    """`/givenft` выдаёт NFT одной командой: названная модель и случайные слои."""
+    path, _store = panel
+    user_id = _prepare_receiver()
+    message = Msg("/givenft @nft_receiver Mellstroy Привет 3")
+    run(bot_module.givenft_handler(message))
+    body = message.sent[-1][0]
+    assert "Выдано" in body and "Mellstroy" in body, body
+    assert "Модель: Привет" in body
+    assert "Фон: случайный" in body and "Узор: случайный" in body
+
+    rows = query(path, """SELECT upgrade_level,attributes_json FROM user_gifts
+                          WHERE owner_telegram_id=? ORDER BY id""", (user_id,))
+    assert len(rows) == 3 and all(int(row[0]) == 1 for row in rows)
+    traits = json.loads(rows[0][1])["collectible_traits"]
+    assert traits["model"]["name"] == "Привет"
+    assert traits["model"]["document_id"] == -7700000000000000
+    # Недостающие слои докатаны: клиент получает полный набор трейтов.
+    assert traits["pattern"]["name"] and traits["backdrop"]["name"]
+    assert query(path, "SELECT COUNT(*) FROM gift_transactions WHERE event_type='admin_grant'") == [(3,)]
+
+
+def test_givenft_requires_a_known_attribute(panel) -> None:
+    _prepare_receiver()
+    message = Msg("/givenft @nft_receiver Mellstroy НесуществующаяМодель")
+    run(bot_module.givenft_handler(message))
+    assert "Не нашёл ни модель" in message.sent[-1][0]
+
+    message = Msg("/givenft @nft_receiver НеизвестнаяКоллекция")
+    run(bot_module.givenft_handler(message))
+    assert "Не нашёл подарок" in message.sent[-1][0]
+
+    message = Msg("/givenft")
+    run(bot_module.givenft_handler(message))
+    assert "/givenft" in message.sent[-1][0]
+
+
+def test_gift_grant_list_filters_by_the_first_letter(panel) -> None:
+    """Алфавит над списком: до нужного подарка не нужно листать все страницы."""
+    path, store = panel
+    user_id = _prepare_receiver("letter_receiver")
+    gifts = [{"id": f"gift{i}", "title": f"Gift {i}",
+              "sticker": {"file_id": f"file{i}", "file_unique_id": f"uniq{i}",
+                          "type": "regular", "width": 512, "height": 512,
+                          "is_animated": False, "is_video": False, "emoji": "🎁",
+                          "mime_type": "image/webp"},
+              "star_count": 25, "upgrade_star_count": 10}
+             for i in range(3)]
+    run(messenger_api.store_telegram_gifts(path, gifts, int(time.time())))
+    page = press(f"wgadm:grant:{user_id}")
+    assert "Все" in str(page.sent[0][1])
+    state = bot_module.ADMIN_INPUT[ADMIN][1]
+    token = state["token"]
+    letters = state["letters"]
+    letter_index = letters.index("M")  # Mellstroy
+    filtered = press(f"wgadm:gletter:{token}:{letter_index}")
+    assert "Фильтр по букве: M" in filtered.sent[0][0]
+    assert "Mellstroy" in str(filtered.sent[0][1])
+    assert "Gift 0" not in str(filtered.sent[0][1])
+    cleared = press(f"wgadm:gletter:{token}:all")
+    assert "Gift 0" in str(cleared.sent[0][1])
+
+
+def test_nft_grant_of_our_own_gift_reaches_the_quantity_prompt(panel) -> None:
+    """Mellstroy доступен в NFT-выдаче: раньше в список попадали только Telegram-подарки."""
+    path, _store = panel
+    user_id = _prepare_receiver("nft_buttons")
+    press(f"wgadm:nftgrant:{user_id}")
+    state = bot_module.ADMIN_INPUT[ADMIN][1]
+    token = state["token"]
+    assert state["stage"] == "gift"
+    assert any(gift["name"] == "Mellstroy" for gift in state["gifts"])
+
+    index = next(i for i, gift in enumerate(state["gifts"]) if gift["name"] == "Mellstroy")
+    press(f"wgadm:nft:{token}:gift:s{index}")
+    assert state["slots"] == ["model", "backdrop", "pattern"]
+
+    letters = state["letters"]["model"]
+    filtered = press(f"wgadm:nft:{token}:model:o{letters.index('П')}")
+    assert "Фильтр по букве: П" in filtered.sent[0][0]
+    assert "Все" in str(filtered.sent[0][1])
+
+    model_index = next(i for i, model in enumerate(state["options"]["model"])
+                       if model["name"] == "Привет")
+    page = press(f"wgadm:nft:{token}:model:s{model_index}")
+    assert "Выберите: Фон" in page.sent[0][0]
+    for stage in ("backdrop", "pattern"):
+        entries = state["options"][stage]
+        chosen = next(i for i, entry in enumerate(entries) if entry["name"])
+        page = press(f"wgadm:nft:{token}:{stage}:s{chosen}")
+    assert "Введите количество" in page.sent[0][0]
+    done = type_text("2")
+    assert "Выдано NFT-подарков: 2" in done.sent[0][0]
+    rows = query(path, "SELECT attributes_json FROM user_gifts WHERE owner_telegram_id=?",
+                 (user_id,))
+    assert len(rows) == 2
+    traits = json.loads(rows[0][0])["collectible_traits"]
+    assert traits["model"]["name"] == "Привет"
+    assert traits["pattern"]["name"] and traits["backdrop"]["name"]
+
+
+def test_nft_grant_accepts_a_partial_attribute_set(panel) -> None:
+    """Один выбранный слой — уже достаточное условие выдачи.
+
+    Была ошибка «У коллекции нет полного набора доступных атрибутов»: коллекция с
+    моделями отказывала, если у неё не загружены узоры или фоны.
+    """
+    path, _store = panel
+    user_id = _prepare_receiver("nft_partial")
+    gift = {"source": "waysgram", "id": waysgram_gifts.GIFT_ID, "name": "Mellstroy"}
+
+    async def mint() -> dict:
+        async with aiosqlite.connect(path) as db:
+            db.row_factory = aiosqlite.Row
+            options = await bot_module.admin_nft_options(db, gift)
+        model = next(entry for entry in options["model"] if entry["name"] == "Привет")
+        await bot_module.admin_grant_gifts(ADMIN,
+            {"user_id": user_id, "gift": gift, "selected": {"model": model}}, 1)
+        return options
+
+    run(mint())
+    rows = query(path, "SELECT attributes_json FROM user_gifts WHERE owner_telegram_id=?",
+                 (user_id,))
+    assert len(rows) == 1
+    traits = json.loads(rows[0][0])["collectible_traits"]
+    assert traits["model"]["name"] == "Привет"
+    # Недостающие слои докатаны, поэтому клиент получает полный набор трейтов.
+    assert traits["backdrop"]["name"] and traits["pattern"]["name"]
+    assert traits["rarity"]
+
+
+def test_telegram_gift_listing_carries_our_own_gifts(panel) -> None:
+    """Mellstroy управляется в том же списке «Подарки Telegram», отдельной кнопки нет."""
+    path, _store = panel
+
+    async def publish() -> None:
+        async with aiosqlite.connect(path) as db:
+            db.row_factory = aiosqlite.Row
+            await waysgram_gifts.ensure_catalog(db)
+
+    run(publish())
+    listing = press("wgadm:tggifts").sent[0]
+    assert "Наши подарки WaysGram" in listing[0]
+    assert "Mellstroy" in listing[0]
+    gift_id = waysgram_gifts.GIFT_ID
+    assert f"wgadm:tggift:{gift_id}" in str(listing[1])
+
+    card = press(f"wgadm:tggift:{gift_id}").sent[0]
+    assert "Mellstroy" in card[0]
+    assert f"wgadm:tgprice:{gift_id}" in str(card[1])
+    assert "диапазон" not in card[0].lower()
+    press(f"wgadm:tgprice:{gift_id}")
+    assert "Сохранено" in type_text("25").sent[0][0]
+    assert query(path, "SELECT price_stars FROM telegram_gift_prices WHERE gift_id=?",
+                 (gift_id,)) == [(25,)]

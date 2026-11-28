@@ -18,6 +18,7 @@ import gift_names
 import db_split  # noqa: F401  # installs the two-file database layout
 import httpx
 from aiogram import Bot, Dispatcher, F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BufferedInputFile,
@@ -1623,13 +1624,12 @@ def admin_home_keyboard(actor_id: int | None = None) -> InlineKeyboardMarkup:
     rows = [
         [("🗄 Управление БД", "wgadm:db")],
         [("📊 Статистика", "wgadm:stats")],
-        [("👥 Аккаунты", "wgadm:accounts"), ("🎁 Подарки", "wgadm:gifts")],
+        [("👥 Аккаунты", "wgadm:accounts")],
+        # Один вход в подарки: и Telegram-коллекции, и наши собственные (Mellstroy).
         [("🎁 Подарки Telegram (цены и остатки)", "wgadm:tggifts")],
-        [("🎩 Подарки WaysGram (свои модели)", "wgadm:wggifts")],
         [("🏷 Метки", "wgadm:labels")],
         [("➕ Создать аккаунт", "wgadm:newacct"), ("🏷 Создать юзернейм", "wgadm:newuname")],
         [("📦 Инвентарь", "wgadm:inventory"), ("🧾 Операции", "wgadm:transactions")],
-        [("🎟 Аукционы подарков", "wgadm:auctions")],
         [("🎟 История подарков", "wgadm:gifthistory")],
         [("📡 Каналы", "wgadm:channels")],
         [("👥 Группы", "wgadm:groups"), ("🤖 Боты", "wgadm:bots")],
@@ -1637,9 +1637,30 @@ def admin_home_keyboard(actor_id: int | None = None) -> InlineKeyboardMarkup:
         [("📄 Получить логи", "wgadm:getlogs")],
     ]
     if actor_id is None or actor_id == ADMIN_ID:
-        rows.insert(0, [("➕ Добавить админа", "wgadm:addadmin"),
-                        ("👮 Админы", "wgadm:admins")])
+        rows.insert(0, [("➕ Добавить админа", "wgadm:addadmin")])
     return admin_keyboard(rows)
+
+async def admin_show(callback: CallbackQuery, text: str,
+                     reply_markup: InlineKeyboardMarkup | None = None, **kwargs: Any) -> None:
+    """Обновляет сообщение админки вместо отправки нового.
+
+    Панель должна жить в одном сообщении: иначе на каждое нажатие в чате появляется новая
+    копия меню. Если текст не изменился (Telegram отвечает «message is not modified») или
+    сообщение уже нельзя править, отправляем новое — это единственный безопасный откат.
+    """
+    message = callback.message
+    if message is not None:
+        try:
+            await message.edit_text(text, reply_markup=reply_markup, **kwargs)
+            return
+        except TelegramBadRequest as error:
+            if "message is not modified" in str(error).lower():
+                return
+        except Exception:  # noqa: BLE001 - правка не должна ломать навигацию
+            pass
+    if message is not None:
+        await message.answer(text, reply_markup=reply_markup, **kwargs)
+
 
 async def admin_account_card(telegram_id: int) -> tuple[str, InlineKeyboardMarkup] | None:
     async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -1681,17 +1702,25 @@ async def admin_grant_catalog() -> list[dict[str, Any]]:
         cur = await db.execute("SELECT id,name FROM gift_catalog ORDER BY id")
         gifts.extend({"source": "legacy", "id": str(row["id"]), "name": str(row["name"])}
                      for row in await cur.fetchall())
+    # Свои подарки (Mellstroy и другие) выдаются теми же кнопками, что и Telegram-подарки.
+    gifts.extend({"source": "waysgram", "id": gift_id, "name": str(settings["title"])}
+                 for gift_id, settings in waysgram_gifts.GIFTS.items()
+                 if waysgram_gifts.is_waysgram_gift(gift_id))
     return gifts
 
 
 def admin_grant_page(state: dict[str, Any], page: int) -> tuple[str, InlineKeyboardMarkup]:
-    gifts = state["gifts"]
+    everything = state["gifts"]
+    letters = state.setdefault("letters", _first_letters(everything))
+    letter = state.get("letter", "")
+    gifts = _filter_by_letter(everything, letter)
     last = max(0, (len(gifts) - 1) // GRANT_PAGE_SIZE)
     page = min(max(0, page), last)
     token = state["token"]
     keyboard = [[(f"{'🎁' if gift['source'] == 'telegram' else '📦'} {gift['name']}"[:64],
-                  f"wgadm:gsel:{token}:{index}")]
-                for index, gift in enumerate(gifts) if page * GRANT_PAGE_SIZE <= index < (page + 1) * GRANT_PAGE_SIZE]
+                  f"wgadm:gsel:{token}:{everything.index(gift)}")]
+                for gift in gifts if page * GRANT_PAGE_SIZE <= (gifts.index(gift)) < (page + 1) * GRANT_PAGE_SIZE]
+    keyboard[0:0] = _letter_rows(letters, f"wgadm:gletter:{token}:", letter)
     nav = []
     if page: nav.append(("⬅️ Назад", f"wgadm:gpage:{token}:{page - 1}"))
     if page < last: nav.append(("Вперёд ➡️", f"wgadm:gpage:{token}:{page + 1}"))
@@ -1700,6 +1729,8 @@ def admin_grant_page(state: dict[str, Any], page: int) -> tuple[str, InlineKeybo
     text = (f"Выберите подарок · страница {page + 1} из {last + 1} · всего {len(gifts)}.\n"
             "Административная выдача бесплатна и не меняет остатки магазина WaysGram. "
             "Это внутренние подарки WaysGram, не отправка в Telegram.")
+    if letter:
+        text += f"\nФильтр по букве: {letter} · всего в каталоге {len(everything)}."
     if not gifts: text += "\n\nКаталог пуст: сначала загрузите подарки в AuthBot."
     return text, admin_keyboard(keyboard)
 
@@ -1712,7 +1743,9 @@ async def admin_nft_options(db, gift):
     gift_id = str(gift['id'])
     _, pool = gift_upgrades.pool_for_gift(gift_id)
     metadata = await _telegram_gift_metadata(db, gift_id)
-    if not _gift_supports_upgrade(gift_id, metadata):
+    # Свои подарки (Mellstroy) не имеют пула Telegram, но их модели лежат в бандле,
+    # а узоры и фоны берутся у подарка-донора — атрибуты у них есть.
+    if not waysgram_gifts.is_waysgram_gift(gift_id) and not _gift_supports_upgrade(gift_id, metadata):
         return {}
     live = await _gift_attribute_rows(db, gift_id)
     options = {}
@@ -1745,6 +1778,44 @@ async def admin_nft_options(db, gift):
     return options
 
 
+def _first_letters(entries: list[Any], key: str = 'name') -> list[str]:
+    """Буквы, с которых начинаются варианты — для быстрого фильтра по алфавиту."""
+    letters: list[str] = []
+    for entry in entries:
+        name = str(entry.get(key) if isinstance(entry, dict) else entry or '').strip()
+        if not name:
+            continue
+        letter = name[0].upper()
+        if letter not in letters:
+            letters.append(letter)
+    return sorted(letters)
+
+
+def _filter_by_letter(entries: list[Any], letter: str, key: str = 'name') -> list[Any]:
+    if not letter:
+        return entries
+    return [entry for entry in entries
+            if str(entry.get(key) if isinstance(entry, dict) else entry or '').strip()
+            .upper().startswith(letter)]
+
+
+def _letter_rows(letters: list[str], callback_prefix: str, selected: str = '') -> list[list[tuple[str, str]]]:
+    """Кнопки алфавита: по шесть букв в ряд, выбранная подсвечена галочкой."""
+    rows: list[list[tuple[str, str]]] = []
+    if len(letters) < 2:
+        return rows
+    row: list[tuple[str, str]] = [('Все', callback_prefix + 'all')]
+    for index, letter in enumerate(letters):
+        label = ('✅ ' if letter == selected else '') + letter
+        row.append((label, callback_prefix + str(index)))
+        if len(row) == 7:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    return rows
+
+
 def _trait_chance(trait: dict[str, Any]) -> str:
     """Human chance of an attribute: exact percent when known, otherwise permille."""
     if trait.get('chance_percent'):
@@ -1754,7 +1825,11 @@ def _trait_chance(trait: dict[str, Any]) -> str:
 
 def admin_nft_page(state, page=0):
     stage = state['stage']
-    options = state['gifts'] if stage == 'gift' else state['options'][stage] if stage in NFT_SLOTS else []
+    slots = state.get('slots') or list(NFT_SLOTS)
+    everything = state['gifts'] if stage == 'gift' else state['options'][stage] if stage in NFT_SLOTS else []
+    letters = state.setdefault('letters', {}).setdefault(stage, _first_letters(everything))
+    letter = state.setdefault('letter', {}).get(stage, '')
+    options = _filter_by_letter(everything, letter)
     last = max(0, (len(options) - 1) // GRANT_PAGE_SIZE)
     page = max(0, min(page, last))
     key = f"wgadm:nft:{state['token']}:{stage}:"
@@ -1763,8 +1838,10 @@ def admin_nft_page(state, page=0):
         text = f"Выдать NFT-подарок WaysGram «{state['gift']['name']}» аккаунту {state['user_id']}?"
     else:
         text = f"Выберите: {NFT_LABELS.get(stage, 'подарок')} · {page + 1}/{last + 1}"
+        if letter:
+            text += f"\nФильтр по букве: {letter} · всего {len(everything)}, подходит {len(options)}"
     selected = state.get('selected', {})
-    for slot in NFT_SLOTS:
+    for slot in slots:
         if slot in selected:
             trait = selected[slot]
             text += f"\n{NFT_LABELS[slot]}: {trait['name']} · {_trait_chance(trait)}"
@@ -1774,10 +1851,12 @@ def admin_nft_page(state, page=0):
     if stage == 'confirm':
         text += f"\n\nВведите количество от 1 до {NFT_GRANT_MAX_QUANTITY}. Ввод числа подтверждает выдачу."
     else:
+        # Выбор буквы — над списком: так до нужной модели не нужно листать полсотни кнопок.
+        rows.extend(_letter_rows(letters, key + 'o', letter))
         for index in range(page * GRANT_PAGE_SIZE, min(len(options), (page + 1) * GRANT_PAGE_SIZE)):
             entry = options[index]
             title = entry['name'][:44] + (f" · {_trait_chance(entry)}" if stage != 'gift' else '')
-            rows.append([(title, key + f's{index}')])
+            rows.append([(title, key + f's{everything.index(entry)}')])
         nav = []
         if page: nav.append(('⬅️', key + f'p{page - 1}'))
         if page < last: nav.append(('➡️', key + f'p{page + 1}'))
@@ -1816,6 +1895,14 @@ async def admin_grant_gifts(actor_id: int, payload: dict[str, Any], quantity: in
             }
             name = str(metadata.get("title") or gift["name"])
             emoji = str(metadata.get("emoji") or "")
+        elif source == "waysgram":
+            settings = waysgram_gifts.settings(gift_id)
+            if not settings:
+                raise ValueError("Подарок больше не найден в каталоге. Начните выдачу заново.")
+            name = str(settings["title"])
+            emoji = str(settings.get("emoji") or "")
+            metadata = {"id": gift_id, "source": "waysgram", "title": name, "emoji": emoji,
+                        "sticker_available": True, "sticker": {}}
         elif source == "legacy":
             legacy_id = int(gift_id)
             cur = await db.execute("SELECT name FROM gift_catalog WHERE id=?", (legacy_id,))
@@ -1827,16 +1914,24 @@ async def admin_grant_gifts(actor_id: int, payload: dict[str, Any], quantity: in
         attributes = {}
         gift_key = None
         if selected is not None:
-            if source != "telegram" or set(selected) != set(NFT_SLOTS):
+            # Достаточно одного явно выбранного слота: остальные докатываются из пула.
+            # Раньше требовался полный набор model+backdrop+pattern, и коллекция без
+            # загруженных узоров отказывала, хотя модели у неё есть.
+            if (source not in {"telegram", "waysgram"} or not isinstance(selected, dict)
+                    or not selected or not set(selected) <= set(NFT_SLOTS)):
                 raise ValueError("Некорректный выбор NFT-подарка.")
             options = await admin_nft_options(db, gift)
-            if any(selected[slot] not in options.get(slot, []) for slot in NFT_SLOTS):
+            if any(selected[slot] not in options.get(slot, []) for slot in selected):
                 raise ValueError("Атрибуты обновились. Выберите NFT-подарок заново.")
-            gift_key, _ = gift_upgrades.pool_for_gift(gift_id)
+            gift_key, pool = gift_upgrades.pool_for_gift(gift_id)
+            live = await _gift_attribute_rows(db, gift_id)
+            rolled = gift_upgrades.roll_traits(pool or {}, now, live=live, gift_id=gift_id)
+            traits = {slot: rolled[slot] for slot in NFT_SLOTS}
+            traits.update({slot: selected[slot] for slot in selected if slot in traits})
             attributes = {"upgrade_level": 1, "upgrade_source": "admin_grant", "last_upgraded_at": now,
                           "collectible_traits": {"version": gift_upgrades.TRAITS_VERSION, "rolled_at": now,
-                              "roll_source": "admin_grant", "strict_artwork": True, **selected,
-                              "rarity": gift_upgrades._rarest(t["rarity"] for t in selected.values())}}
+                              "roll_source": "admin_grant", "strict_artwork": True, **traits,
+                              "rarity": gift_upgrades._rarest(t["rarity"] for t in traits.values())}}
         snapshot = json.dumps(metadata, ensure_ascii=False, separators=(",", ":"))
         for _ in range(quantity):
             serial = "WG-" + secrets.token_hex(6).upper()
@@ -1844,7 +1939,8 @@ async def admin_grant_gifts(actor_id: int, payload: dict[str, Any], quantity: in
                 (serial_number,gift_id,telegram_gift_id,gift_name,gift_emoji,telegram_gift_metadata_json,
                  owner_telegram_id,acquired_at,purchase_asset,purchase_price)
                 VALUES(?,?,?,?,?,?,?,?,'stars',0)""",
-                (serial, legacy_id, gift_id if source == "telegram" else "", name, emoji, snapshot, user_id, now))
+                (serial, legacy_id, gift_id if source in {"telegram", "waysgram"} else "",
+                 name, emoji, snapshot, user_id, now))
             if attributes:
                 await db.execute("UPDATE user_gifts SET upgrade_level=1,attributes_json=? WHERE serial_number=?",
                                  (json.dumps(attributes, ensure_ascii=False), serial))
@@ -2289,6 +2385,20 @@ async def admin_telegram_gifts_page(page: int) -> tuple[str, InlineKeyboardMarku
         body += "\n\nКаталог пока не загружен. Проверьте BOT_TOKEN и повторите."
     keyboard = [[(telegram_gift_label(row), f"wgadm:tggift:{row['id']}")] for row in chunk]
     keyboard.append([("➕ Добавить по Telegram Gift ID", "wgadm:tgadd")])
+    # Собственные подарки (Mellstroy) живут в том же списке: у них та же карточка
+    # цены и остатка, поэтому отдельная кнопка в меню больше не нужна.
+    own_rows = [row for gift_id in waysgram_gifts.GIFTS
+                if (row := await admin_waysgram_gift_row(gift_id))]
+    if own_rows:
+        body += "\n\nНаши подарки WaysGram: " + ", ".join(
+            f"{row['title']} · {row['price_stars']} Stars · "
+            f"{'в каталоге' if int(row['listed']) else 'вне каталога'}"
+            for row in own_rows)
+        keyboard.extend([[(
+            f"🎁 {row['title']} · {row['price_stars']} Stars · "
+            f"{'в каталоге' if int(row['listed']) else 'вне каталога'}",
+            f"wgadm:tggift:{row['id']}",
+        )] for row in own_rows])
     navigation = []
     if page > 0:
         navigation.append(("⬅️ Назад", f"wgadm:tggifts:{page - 1}"))
@@ -2571,6 +2681,123 @@ async def export_reactions_handler(message: Message) -> None:
         await message.answer_document(BufferedInputFile(part, filename=name), caption=caption)
 
 
+GIVENFT_USAGE = (
+    "Формат: /givenft @кому Подарок Модель Фон Узор [количество]\n"
+    "Порядок модели, фона и узора любой — слова ищутся по названиям атрибутов коллекции, "
+    "названия с пробелами берите в кавычки. Пропущенный слой докатывается случайно.\n"
+    "Пример: /givenft @user Mellstroy \"Gucci Leap\" Black Diamonds 2"
+)
+
+
+def _cut_word(text: str, needle: str) -> str:
+    """Убирает из строки найденное название (без учёта регистра), чтобы не спутать слоты."""
+    index = text.casefold().find(needle.casefold())
+    if index < 0:
+        return text
+    return (text[:index] + " " + text[index + len(needle):]).strip()
+
+
+async def admin_parse_givenft(request: str) -> dict[str, Any]:
+    """Разбирает текст команды /givenft в пользователя, подарок и выбранные атрибуты.
+
+    Слоты ищутся по названиям атрибутов коллекции, а не по позициям: администратору не
+    нужно помнить порядок «модель — фон — узор», а названия с пробелами берутся в кавычки.
+    """
+    import shlex
+
+    try:
+        tokens = shlex.split(request)
+    except ValueError as error:
+        raise ValueError(f"Не получилось разобрать команду: {error}.") from error
+    if not tokens:
+        raise ValueError("Пустая команда.")
+    quantity = 1
+    if tokens and tokens[-1].isdigit():
+        quantity = int(tokens[-1])
+        tokens = tokens[:-1]
+        if not 1 <= quantity <= NFT_GRANT_MAX_QUANTITY:
+            raise ValueError(f"Количество должно быть от 1 до {NFT_GRANT_MAX_QUANTITY}.")
+    target = next((token for token in tokens if token.startswith("@") or token.isdigit()), "")
+    if not target:
+        raise ValueError("Не указан получатель: нужен @username или числовой id.")
+    tokens = [token for token in tokens if token != target]
+    rest = " ".join(tokens).strip()
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        if target.startswith("@"):
+            cur = await db.execute(
+                "SELECT telegram_id FROM accounts WHERE LOWER(username)=?", (target[1:].lower(),))
+        else:
+            cur = await db.execute("SELECT telegram_id FROM accounts WHERE telegram_id=?",
+                                   (int(target),))
+        account = await cur.fetchone()
+        if not account:
+            raise ValueError(f"Аккаунт {target} не найден.")
+        user_id = int(account["telegram_id"])
+        catalog = await admin_grant_catalog()
+        lowered = rest.casefold()
+        gift = None
+        for candidate in sorted(catalog, key=lambda item: len(str(item["name"])), reverse=True):
+            title = str(candidate["name"]).strip()
+            if title and title.casefold() in lowered:
+                gift = candidate
+                break
+        if gift is None:
+            raise ValueError("Не нашёл подарок: назовите коллекцию так, как она называется в каталоге.")
+        rest = _cut_word(rest, str(gift["name"]))
+        options = await admin_nft_options(db, gift)
+    if not options:
+        raise ValueError(f"У подарка «{gift['name']}» нет атрибутов для NFT-выдачи.")
+    selected: dict[str, Any] = {}
+    for slot in ("model", "backdrop", "pattern"):
+        candidates = sorted(options.get(slot) or [], key=lambda item: len(item["name"]), reverse=True)
+        for trait in candidates:
+            if _normalise_attribute_name(trait["name"]) and trait["name"].casefold() in rest.casefold():
+                selected[slot] = trait
+                rest = _cut_word(rest, trait["name"])
+                break
+    if not selected:
+        raise ValueError("Не нашёл ни модель, ни фон, ни узор: назовите хотя бы один атрибут.")
+    words = [word for word in rest.split() if word]
+    rolled = [slot for slot in ("model", "backdrop", "pattern") if slot not in selected]
+    return {"user_id": user_id, "gift": gift, "selected": selected,
+            "quantity": quantity, "rolled": rolled, "unused": words}
+
+
+@router.message(Command("givenft"))
+async def givenft_handler(message: Message) -> None:
+    """Выдача NFT-подарка одной командой, без кнопок."""
+    if (not message.from_user or not is_private_admin_chat(message)
+            or not await is_authbot_admin(message.from_user.id)):
+        await message.answer("Доступ запрещён.")
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    request = parts[1] if len(parts) > 1 else ""
+    if not request.strip():
+        await message.answer(GIVENFT_USAGE)
+        return
+    try:
+        parsed = await admin_parse_givenft(request)
+    except ValueError as error:
+        await message.answer(f"{error}\n\n{GIVENFT_USAGE}")
+        return
+    try:
+        await admin_grant_gifts(message.from_user.id,
+                                {"user_id": parsed["user_id"], "gift": parsed["gift"],
+                                 "selected": parsed["selected"]},
+                                parsed["quantity"])
+    except ValueError as error:
+        await message.answer(str(error))
+        return
+    lines = [f"Выдано: {parsed['gift']['name']} × {parsed['quantity']} → аккаунт {parsed['user_id']}."]
+    for slot, label in (("model", "Модель"), ("backdrop", "Фон"), ("pattern", "Узор")):
+        trait = parsed["selected"].get(slot)
+        lines.append(f"{label}: {trait['name']}" if trait else f"{label}: случайный")
+    if parsed["unused"]:
+        lines.append("Не использовано: " + " ".join(parsed["unused"]))
+    await message.answer("\n".join(lines))
+
+
 @router.message(Command("admin"))
 async def admin_handler(message: Message) -> None:
     if (not message.from_user or not is_private_admin_chat(message)
@@ -2595,7 +2822,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
     if ADMIN_INPUT.get(actor_id, (None,))[0] in {"db_gift_count", "db_gift_fallback_price"}:
         ADMIN_INPUT.pop(actor_id, None)
     active_grant = ADMIN_INPUT.get(actor_id, (None, None))
-    if active_grant[0] in {"grant_select", "grant_count"} and action not in {"gpage", "gsel"}:
+    if active_grant[0] in {"grant_select", "grant_count"} and action not in {"gpage", "gsel", "gletter"}:
         # A stale attribute button must not cancel the NFT quantity prompt.
         if not (action == "nft" and active_grant[0] == "grant_count" and active_grant[1].get("selected") is not None):
             ADMIN_INPUT.pop(actor_id, None)
@@ -2607,11 +2834,11 @@ async def admin_callback(callback: CallbackQuery) -> None:
         # Only the configured owner may delegate or revoke access, even if a callback
         # is copied or forged by an already delegated administrator.
         if actor_id != ADMIN_ID:
-            await callback.message.answer("Только главный администратор может управлять администраторами.")
+            await admin_show(callback, "Только главный администратор может управлять администраторами.")
             return
         if action == "addadmin":
             ADMIN_INPUT[actor_id] = ("add_admin", None)
-            await callback.message.answer(
+            await admin_show(callback, 
                 "Введите Telegram ID или @username нового администратора. "
                 "Для поиска по username пользователь должен сначала открыть AuthBot. "
                 "Права дают полный доступ к панели.",
@@ -2619,17 +2846,17 @@ async def admin_callback(callback: CallbackQuery) -> None:
             )
         elif action == "admincancel":
             ADMIN_INPUT.pop(actor_id, None)
-            await callback.message.answer("Действие отменено.", reply_markup=admin_home_keyboard(actor_id))
+            await admin_show(callback, "Действие отменено.", reply_markup=admin_home_keyboard(actor_id))
         elif action == "addadminconfirm" and len(parts) == 3 and parts[2].isascii() and parts[2].isdigit():
             state = ADMIN_INPUT.get(actor_id)
             if (not state or state[0] != "confirm_admin" or str(state[1][0]) != parts[2]
                     or time.time() > state[1][1]):
-                await callback.message.answer("Подтверждение устарело. Начните назначение заново.")
+                await admin_show(callback, "Подтверждение устарело. Начните назначение заново.")
                 return
             target_id = state[1][0]
             ADMIN_INPUT.pop(actor_id, None)
             if target_id == ADMIN_ID:
-                await callback.message.answer("Это главный администратор; он уже имеет доступ.")
+                await admin_show(callback, "Это главный администратор; он уже имеет доступ.")
                 return
             async with aiosqlite.connect(DATABASE_PATH) as db:
                 await db.execute("BEGIN IMMEDIATE")
@@ -2644,7 +2871,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
                         (actor_id, "admin_add", str(target_id), "AuthBot panel access", int(time.time())),
                     )
                 await db.commit()
-            await callback.message.answer(
+            await admin_show(callback, 
                 f"Администратор {target_id} добавлен. Для входа отправьте боту /admin."
                 if added else f"Администратор {target_id} уже добавлен.",
                 reply_markup=admin_home_keyboard(actor_id),
@@ -2665,16 +2892,16 @@ async def admin_callback(callback: CallbackQuery) -> None:
             if len(rows) > 20: navigation.append(("➡️", f"wgadm:admins:{page + 1}"))
             if navigation: keyboard.append(navigation)
             keyboard.append([("⬅️ В меню", "wgadm:home")])
-            await callback.message.answer(
+            await admin_show(callback, 
                 f"Главный администратор: {ADMIN_ID}\nДополнительные администраторы: выберите для удаления.",
                 reply_markup=admin_keyboard(keyboard),
             )
         elif action == "adminremoveask" and len(parts) == 3 and parts[2].isascii() and parts[2].isdigit() and len(parts[2]) <= 19:
             target_id = int(parts[2])
             if target_id == ADMIN_ID or not 0 < target_id <= 2**63 - 1:
-                await callback.message.answer("Главного администратора удалить нельзя.")
+                await admin_show(callback, "Главного администратора удалить нельзя.")
                 return
-            await callback.message.answer(
+            await admin_show(callback, 
                 f"Удалить администратора {target_id}? Доступ к панели прекратится сразу.",
                 reply_markup=admin_keyboard([
                     [("Удалить", f"wgadm:adminremove:{target_id}")],
@@ -2684,7 +2911,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
         elif action == "adminremove" and len(parts) == 3 and parts[2].isascii() and parts[2].isdigit() and len(parts[2]) <= 19:
             target_id = int(parts[2])
             if target_id == ADMIN_ID or not 0 < target_id <= 2**63 - 1:
-                await callback.message.answer("Главного администратора удалить нельзя.")
+                await admin_show(callback, "Главного администратора удалить нельзя.")
                 return
             async with aiosqlite.connect(DATABASE_PATH) as db:
                 await db.execute("BEGIN IMMEDIATE")
@@ -2697,16 +2924,16 @@ async def admin_callback(callback: CallbackQuery) -> None:
                     )
                 await db.commit()
             ADMIN_INPUT.pop(target_id, None)
-            await callback.message.answer("Доступ снят." if removed else "Администратор уже удалён.",
+            await admin_show(callback, "Доступ снят." if removed else "Администратор уже удалён.",
                                           reply_markup=admin_home_keyboard(actor_id))
         return
 
     if action == "labels":
         body, keyboard = await admin_labels_page()
-        await callback.message.answer(body, reply_markup=keyboard)
+        await admin_show(callback, body, reply_markup=keyboard)
     elif action == "labelnew":
         ADMIN_INPUT[actor_id] = ("label_text", None)
-        await callback.message.answer("Введите текст метки (1–32 символа).")
+        await admin_show(callback, "Введите текст метки (1–32 символа).")
     elif action == "label" and len(parts) == 3:
         try:
             label_id = int(parts[2])
@@ -2714,18 +2941,18 @@ async def admin_callback(callback: CallbackQuery) -> None:
             return
         card = await admin_label_card(label_id)
         if card:
-            await callback.message.answer(card[0], reply_markup=card[1])
+            await admin_show(callback, card[0], reply_markup=card[1])
         else:
-            await callback.message.answer("Шаблон метки не найден.")
+            await admin_show(callback, "Шаблон метки не найден.")
     elif action == "labelassign" and len(parts) == 3:
         try:
             label_id = int(parts[2])
         except ValueError:
             return
         if not await admin_label_card(label_id):
-            await callback.message.answer("Шаблон метки не найден.")
+            await admin_show(callback, "Шаблон метки не найден.")
             return
-        await callback.message.answer(
+        await admin_show(callback, 
             "Кому выдать метку?",
             reply_markup=admin_keyboard([
                 [("👤 Аккаунту", f"wgadm:labeltarget:account:{label_id}")],
@@ -2745,16 +2972,16 @@ async def admin_callback(callback: CallbackQuery) -> None:
             "channel": "ID или @username канала",
             "group": "ID или @username группы",
         }[parts[2]]
-        await callback.message.answer(f"Введите {target_hint}.")
+        await admin_show(callback, f"Введите {target_hint}.")
     elif action == "labeldeleteask" and len(parts) == 3:
         try:
             label_id = int(parts[2])
         except ValueError:
             return
         if not await admin_label_card(label_id):
-            await callback.message.answer("Шаблон метки не найден.")
+            await admin_show(callback, "Шаблон метки не найден.")
             return
-        await callback.message.answer(
+        await admin_show(callback, 
             "Удалить шаблон и снять эту метку со всех аккаунтов, каналов и групп?",
             reply_markup=admin_keyboard([
                 [("Удалить", f"wgadm:labeldelete:{label_id}")],
@@ -2772,7 +2999,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             row = await cur.fetchone()
             if row is None:
                 await db.rollback()
-                await callback.message.answer("Шаблон метки уже удалён.")
+                await admin_show(callback, "Шаблон метки уже удалён.")
                 return
             await db.execute("DELETE FROM waysgram_label_assignments WHERE label_id=?", (label_id,))
             await db.execute("DELETE FROM waysgram_labels WHERE id=?", (label_id,))
@@ -2781,9 +3008,9 @@ async def admin_callback(callback: CallbackQuery) -> None:
                 (actor_id, "label_delete", str(label_id), str(row[0]), int(time.time())),
             )
             await db.commit()
-        await callback.message.answer("Шаблон удалён, его назначения сняты.")
+        await admin_show(callback, "Шаблон удалён, его назначения сняты.")
         body, keyboard = await admin_labels_page()
-        await callback.message.answer(body, reply_markup=keyboard)
+        await admin_show(callback, body, reply_markup=keyboard)
     elif action == "labeltargets" and len(parts) == 3:
         try:
             label_id = int(parts[2])
@@ -2791,9 +3018,9 @@ async def admin_callback(callback: CallbackQuery) -> None:
             return
         page = await admin_label_targets_page(label_id)
         if page is None:
-            await callback.message.answer("Шаблон метки не найден.")
+            await admin_show(callback, "Шаблон метки не найден.")
             return
-        await callback.message.answer(page[0], reply_markup=page[1])
+        await admin_show(callback, page[0], reply_markup=page[1])
     elif action == "labelunassign" and len(parts) == 5 and parts[3] in {"account", "channel", "group"}:
         try:
             label_id = int(parts[2])
@@ -2801,18 +3028,18 @@ async def admin_callback(callback: CallbackQuery) -> None:
         except ValueError:
             return
         removed = await admin_unassign_label(label_id, parts[3], target_id, actor_id=actor_id)
-        await callback.message.answer(
+        await admin_show(callback, 
             "Метка снята." if removed else "У этой цели такой метки уже нет."
         )
         page = await admin_label_targets_page(label_id)
         if page:
-            await callback.message.answer(page[0], reply_markup=page[1])
+            await admin_show(callback, page[0], reply_markup=page[1])
     if action == "home":
         ADMIN_INPUT.pop(actor_id, None)
-        await callback.message.answer("Панель администратора WaysGram", reply_markup=admin_home_keyboard(actor_id))
+        await admin_show(callback, "Панель администратора WaysGram", reply_markup=admin_home_keyboard(actor_id))
 
     elif action == "db":
-        await callback.message.answer(
+        await admin_show(callback, 
             "Управление базой данных WaysGram",
             reply_markup=admin_keyboard([
                 [("👥 Аккаунты", "wgadm:dbaccounts")],
@@ -2822,14 +3049,14 @@ async def admin_callback(callback: CallbackQuery) -> None:
         )
     elif action == "dbaccounts":
         body, keyboard = await admin_db_accounts_page()
-        await callback.message.answer(body, reply_markup=keyboard)
+        await admin_show(callback, body, reply_markup=keyboard)
     elif action == "dbowner" and len(parts) == 3:
         try:
             owner_id = int(parts[2])
         except ValueError:
             return
         body, keyboard = await admin_db_owner_accounts(owner_id)
-        await callback.message.answer(body, reply_markup=keyboard)
+        await admin_show(callback, body, reply_markup=keyboard)
     elif action == "dbaccount" and len(parts) == 3:
         try:
             account_id = int(parts[2])
@@ -2837,9 +3064,9 @@ async def admin_callback(callback: CallbackQuery) -> None:
             return
         card = await admin_db_account_panel(account_id)
         if card:
-            await callback.message.answer(card[0], reply_markup=card[1])
+            await admin_show(callback, card[0], reply_markup=card[1])
         else:
-            await callback.message.answer("Аккаунт не найден.")
+            await admin_show(callback, "Аккаунт не найден.")
     elif action == "dbask" and len(parts) == 4:
         operation, account_id = parts[2], int(parts[3])
         names = {
@@ -2852,9 +3079,9 @@ async def admin_callback(callback: CallbackQuery) -> None:
         if operation not in names:
             return
         if account_id == SYSTEM_ACCOUNT_ID:
-            await callback.message.answer("Системный аккаунт WaysGram защищён от удаления.")
+            await admin_show(callback, "Системный аккаунт WaysGram защищён от удаления.")
             return
-        await callback.message.answer(
+        await admin_show(callback, 
             f"Подтвердите действие: {names[operation]}?\n\nАккаунт TG {account_id}.",
             reply_markup=admin_keyboard([
                 [("Подтвердить", f"wgadm:dbdo:{operation}:{account_id}")],
@@ -2866,7 +3093,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
         if operation not in {"gifts", "stars", "grams", "channels", "account"}:
             return
         if account_id == SYSTEM_ACCOUNT_ID:
-            await callback.message.answer("Системный аккаунт WaysGram защищён от изменения.")
+            await admin_show(callback, "Системный аккаунт WaysGram защищён от изменения.")
             return
         now = int(time.time())
         result_text = ""
@@ -2878,16 +3105,16 @@ async def admin_callback(callback: CallbackQuery) -> None:
                 )
                 row = await cur.fetchone()
             if not row:
-                await callback.message.answer("Номер аккаунта не найден. Удаление не выполнено.")
+                await admin_show(callback, "Номер аккаунта не найден. Удаление не выполнено.")
                 return
             deleted = await store.delete_number(str(row[0]), int(row[1]))
             if not deleted:
-                await callback.message.answer("Аккаунт уже удалён или не найден.")
+                await admin_show(callback, "Аккаунт уже удалён или не найден.")
                 return
             await admin_log("db_delete_account", str(account_id), f"number={row[0]}; owner={row[1]}", actor_id=actor_id)
             body, keyboard = await admin_db_owner_accounts(int(row[1]))
-            await callback.message.answer(f"Аккаунт TG {account_id} и связанные данные удалены.")
-            await callback.message.answer(body, reply_markup=keyboard)
+            await admin_show(callback, f"Аккаунт TG {account_id} и связанные данные удалены.")
+            await admin_show(callback, body, reply_markup=keyboard)
             return
 
         async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -2896,7 +3123,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             cur = await db.execute("SELECT 1 FROM accounts WHERE telegram_id=?", (account_id,))
             if not await cur.fetchone():
                 await db.rollback()
-                await callback.message.answer("Аккаунт не найден.")
+                await admin_show(callback, "Аккаунт не найден.")
                 return
             if operation == "gifts":
                 cur = await db.execute(
@@ -2988,16 +3215,16 @@ async def admin_callback(callback: CallbackQuery) -> None:
                 (actor_id, f"db_{operation}", str(account_id), result_text, now),
             )
             await db.commit()
-        await callback.message.answer(result_text)
+        await admin_show(callback, result_text)
         card = await admin_db_account_panel(account_id)
         if card:
-            await callback.message.answer(card[0], reply_markup=card[1])
+            await admin_show(callback, card[0], reply_markup=card[1])
         else:
-            await callback.message.answer("Аккаунт больше не найден.", reply_markup=admin_keyboard([
+            await admin_show(callback, "Аккаунт больше не найден.", reply_markup=admin_keyboard([
                 [("К аккаунтам", "wgadm:dbaccounts")],
             ]))
     elif action == "dbgifts":
-        await callback.message.answer(
+        await admin_show(callback, 
             "Управление подарками в магазине WaysGram.\n"
             "Добавление берёт цены и доступные остатки из активного каталога Telegram. "
             "Для распроданных там подарков создаётся неограниченный внутренний остаток WaysGram.\n"
@@ -3015,20 +3242,20 @@ async def admin_callback(callback: CallbackQuery) -> None:
             total = await admin_refresh_gift_catalog_count()
         except Exception as exc:
             log.exception("Admin gift catalogue refresh failed (%s)", type(exc).__name__)
-            await callback.message.answer("Не удалось обновить каталог Telegram. Проверьте подключение и журнал.")
+            await admin_show(callback, "Не удалось обновить каталог Telegram. Проверьте подключение и журнал.")
             return
         if total == 0:
-            await callback.message.answer("В активном каталоге Telegram нет подарков для добавления.")
+            await admin_show(callback, "В активном каталоге Telegram нет подарков для добавления.")
             return
         ADMIN_INPUT[actor_id] = ("db_gift_count", object())
-        await callback.message.answer(
+        await admin_show(callback, 
             f"Сколько первых подарков добавить в магазин? Введите целое число от 1 до {total}.\n"
             "Порядок — как в активном каталоге Telegram. Уже добавленные подарки вне выбранного диапазона не изменятся.\n"
             "Распроданным в Telegram подаркам будет назначен неограниченный остаток WaysGram; это не покупка в Telegram.",
             reply_markup=admin_keyboard([[("Отмена", "wgadm:dbgifts")]]),
         )
     elif action == "dbgifthideask":
-        await callback.message.answer(
+        await admin_show(callback, 
             "Скрыть все подарки из магазина WaysGram? Пользовательские инвентари, серийные номера и история покупок останутся без изменений.",
             reply_markup=admin_keyboard([
                 [("Подтвердить скрытие всех", "wgadm:dbgifthideall")],
@@ -3050,19 +3277,19 @@ async def admin_callback(callback: CallbackQuery) -> None:
             )
             await db.commit()
         await admin_log("db_gifts_hide_all", "telegram_catalog", "store listings disabled; inventories untouched", actor_id=actor_id)
-        await callback.message.answer(
+        await admin_show(callback, 
             "Все подарки скрыты из магазина. Подарки в инвентарях пользователей не удалены.",
             reply_markup=admin_keyboard([[("К управлению подарками", "wgadm:dbgifts")]]),
         )
     elif action == "getlogs":
         if not LOG_FILE_PATH.is_file():
-            await callback.message.answer(
+            await admin_show(callback, 
                 "Файл логов пока не создан или недоступен. Проверьте запуск AuthBot и права на запись в каталог логов."
             )
             return
         try:
             if LOG_FILE_PATH.stat().st_size == 0:
-                await callback.message.answer("Файл логов пока пуст.")
+                await admin_show(callback, "Файл логов пока пуст.")
                 return
             await callback.message.answer_document(
                 FSInputFile(str(LOG_FILE_PATH), filename="authbot.log"),
@@ -3070,10 +3297,10 @@ async def admin_callback(callback: CallbackQuery) -> None:
             )
         except OSError as exc:
             log.exception("Admin log export failed (%s)", type(exc).__name__)
-            await callback.message.answer("Не удалось прочитать файл логов. Проверьте путь и права доступа.")
+            await admin_show(callback, "Не удалось прочитать файл логов. Проверьте путь и права доступа.")
         except Exception as exc:
             log.exception("Admin log delivery failed (%s)", type(exc).__name__)
-            await callback.message.answer("Не удалось отправить логи в Telegram. Проверьте журнал ошибок.")
+            await admin_show(callback, "Не удалось отправить логи в Telegram. Проверьте журнал ошибок.")
     elif action == "stats":
         now = int(time.time())
         async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -3096,12 +3323,12 @@ async def admin_callback(callback: CallbackQuery) -> None:
                 lines.append(f"{label}: {(await cur.fetchone())[0]}")
             cur = await db.execute("SELECT COALESCE(SUM(stars),0),COALESCE(SUM(grams),0) FROM accounts")
             stars, grams = await cur.fetchone()
-        await callback.message.answer("Статистика WaysGram\n\n" + "\n".join(lines) +
+        await admin_show(callback, "Статистика WaysGram\n\n" + "\n".join(lines) +
             f"\n\nВсего Stars: {stars}\nВсего Gram: {grams}",
             reply_markup=admin_keyboard([[("⬅️ В меню", "wgadm:home")]]))
     elif action == "accounts":
         ADMIN_INPUT[actor_id] = ("search", None)
-        await callback.message.answer("Отправьте @username аккаунта WaysGram, Telegram ID или международный виртуальный номер (+код страны).")
+        await admin_show(callback, "Отправьте @username аккаунта WaysGram, Telegram ID или международный виртуальный номер (+код страны).")
     elif action == "gifts":
         page = 0
         if len(parts) >= 3:
@@ -3133,7 +3360,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             keyboard_rows.append(navigation)
         keyboard_rows.extend([[( "➕ Добавить подарок", "wgadm:giftadd")],
                               [( "⬅️ В меню", "wgadm:home")]])
-        await callback.message.answer(body, reply_markup=admin_keyboard(keyboard_rows))
+        await admin_show(callback, body, reply_markup=admin_keyboard(keyboard_rows))
     elif action == "auctions":
         now = int(time.time())
         async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -3158,7 +3385,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             [("➕ Создать системный аукцион", "wgadm:auctioncreate")],
             [("⬅️ В меню", "wgadm:home")],
         ])
-        await callback.message.answer(
+        await admin_show(callback, 
             body,
             reply_markup=admin_keyboard(keyboard_rows),
         )
@@ -3170,14 +3397,14 @@ async def admin_callback(callback: CallbackQuery) -> None:
             )
             rows = await cur.fetchall()
         if not rows:
-            await callback.message.answer("Нет подарков с доступным остатком для аукциона.")
+            await admin_show(callback, "Нет подарков с доступным остатком для аукциона.")
             return
         keyboard_rows = [
             [(f"{row['name']} · остаток {row['supply']}"[:64], f"wgadm:auctiongift:{row['id']}")]
             for row in rows
         ]
         keyboard_rows.append([("⬅️ К аукционам", "wgadm:auctions")])
-        await callback.message.answer(
+        await admin_show(callback, 
             "Выберите подарок. Для аукциона будет зарезервирован один системный экземпляр:",
             reply_markup=admin_keyboard(keyboard_rows),
         )
@@ -3193,10 +3420,10 @@ async def admin_callback(callback: CallbackQuery) -> None:
             )
             gift = await cur.fetchone()
         if not gift or int(gift[1]) < 1:
-            await callback.message.answer("Подарок недоступен или закончился.")
+            await admin_show(callback, "Подарок недоступен или закончился.")
             return
         ADMIN_INPUT[actor_id] = ("auction_start_bid", {"gift_id": gift_id, "gift_name": str(gift[0])})
-        await callback.message.answer("Введите стартовую ставку в Stars (целое число больше нуля).")
+        await admin_show(callback, "Введите стартовую ставку в Stars (целое число больше нуля).")
     elif action == "auctioncancel" and len(parts) == 3:
         try:
             auction_id = int(parts[2])
@@ -3213,7 +3440,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             auction = await cur.fetchone()
             if not auction:
                 await db.rollback()
-                await callback.message.answer("Активный аукцион не найден.")
+                await admin_show(callback, "Активный аукцион не найден.")
                 return
             bidder_id = auction["current_bidder_id"]
             amount = int(auction["current_bid"])
@@ -3248,7 +3475,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
                 (actor_id, "auction_cancel", str(auction_id), f"refund={amount}", now),
             )
             await db.commit()
-        await callback.message.answer(
+        await admin_show(callback, 
             f"Аукцион #{auction_id} отменён. Ставка лидеру возвращена, подарок вернулся в каталог.",
             reply_markup=admin_keyboard([[("К аукционам", "wgadm:auctions")]]),
         )
@@ -3268,7 +3495,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
         ]
         body = "Группы WaysGram. Выберите группу:" if rows else "Групп пока нет."
         keyboard_rows.append([("⬅️ В меню", "wgadm:home")])
-        await callback.message.answer(body, reply_markup=admin_keyboard(keyboard_rows))
+        await admin_show(callback, body, reply_markup=admin_keyboard(keyboard_rows))
     elif action == "group" and len(parts) == 3:
         try:
             group_id = int(parts[2])
@@ -3285,7 +3512,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             )
             group = await cur.fetchone()
         if not group:
-            await callback.message.answer("Группа не найдена.")
+            await admin_show(callback, "Группа не найдена.")
             return
         body = (
             f"Группа #{group['id']}\nНазвание: {group['title']}\n"
@@ -3293,7 +3520,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             f"Участников: {group['members']}\nСообщений: {group['messages']}\n"
             f"Описание: {group['description'] or '—'}"
         )
-        await callback.message.answer(
+        await admin_show(callback, 
             body,
             reply_markup=admin_keyboard([
                 [("🗑 Удалить группу", f"wgadm:groupdelete:{group_id}")],
@@ -3312,7 +3539,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             group = await cur.fetchone()
             if not group:
                 await db.rollback()
-                await callback.message.answer("Группа не найдена.")
+                await admin_show(callback, "Группа не найдена.")
                 return
             await db.execute("DELETE FROM group_messages WHERE group_id=?", (group_id,))
             await db.execute("DELETE FROM group_members WHERE group_id=?", (group_id,))
@@ -3324,7 +3551,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
                 (actor_id, "group_delete", str(group_id), str(group[0]), now),
             )
             await db.commit()
-        await callback.message.answer("Группа удалена.", reply_markup=admin_keyboard([[("К группам", "wgadm:groups")]]))
+        await admin_show(callback, "Группа удалена.", reply_markup=admin_keyboard([[("К группам", "wgadm:groups")]]))
     elif action == "bots":
         async with aiosqlite.connect(DATABASE_PATH) as db:
             db.row_factory = aiosqlite.Row
@@ -3340,7 +3567,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
         ]
         body = "Внутренние боты WaysGram. Выберите бота:" if rows else "Пользовательских ботов пока нет."
         keyboard_rows.append([("⬅️ В меню", "wgadm:home")])
-        await callback.message.answer(body, reply_markup=admin_keyboard(keyboard_rows))
+        await admin_show(callback, body, reply_markup=admin_keyboard(keyboard_rows))
     elif action == "bot" and len(parts) == 3:
         try:
             bot_id = int(parts[2])
@@ -3357,7 +3584,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             )
             bot_row = await cur.fetchone()
         if not bot_row:
-            await callback.message.answer("Бот не найден.")
+            await admin_show(callback, "Бот не найден.")
             return
         state = "активен" if bot_row["is_active"] else "отключён"
         body = (
@@ -3367,7 +3594,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             f"О боте: {bot_row['about'] or '—'}"
         )
         label = "Включить бота" if not bot_row["is_active"] else "Отключить бота"
-        await callback.message.answer(
+        await admin_show(callback, 
             body,
             reply_markup=admin_keyboard([
                 [(label, f"wgadm:botoggle:{bot_id}")],
@@ -3383,7 +3610,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             cur = await db.execute("SELECT is_active,username FROM bots WHERE id=?", (bot_id,))
             bot_row = await cur.fetchone()
             if not bot_row:
-                await callback.message.answer("Бот не найден.")
+                await admin_show(callback, "Бот не найден.")
                 return
             active = 0 if bot_row[0] else 1
             await db.execute(
@@ -3392,7 +3619,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             )
             await db.commit()
         await admin_log("bot_enable" if active else "bot_disable", str(bot_id), str(bot_row[1]), actor_id=actor_id)
-        await callback.message.answer(
+        await admin_show(callback, 
             "Бот включён." if active else "Бот отключён.",
             reply_markup=admin_keyboard([[("Открыть ботов", "wgadm:bots")]]),
         )
@@ -3403,17 +3630,17 @@ async def admin_callback(callback: CallbackQuery) -> None:
             return
         card = await admin_gift_card(gift_id)
         if card:
-            await callback.message.answer(card[0], reply_markup=card[1])
+            await admin_show(callback, card[0], reply_markup=card[1])
         else:
-            await callback.message.answer("Подарок не найден.")
+            await admin_show(callback, "Подарок не найден.")
     elif action == "giftprice" and len(parts) == 3:
         gift_id = int(parts[2])
         ADMIN_INPUT[actor_id] = ("edit_gift_price", gift_id)
-        await callback.message.answer("Введите новую цену в Gram (0–1000000000).")
+        await admin_show(callback, "Введите новую цену в Gram (0–1000000000).")
     elif action == "giftsupply" and len(parts) == 3:
         gift_id = int(parts[2])
         ADMIN_INPUT[actor_id] = ("edit_gift_supply", gift_id)
-        await callback.message.answer("Введите новый остаток (0–1000000). Значение 0 скрывает подарок из пользовательского каталога.")
+        await admin_show(callback, "Введите новый остаток (0–1000000). Значение 0 скрывает подарок из пользовательского каталога.")
     elif action == "gifthide" and len(parts) == 3:
         gift_id = int(parts[2])
         async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -3421,53 +3648,53 @@ async def admin_callback(callback: CallbackQuery) -> None:
             await db.commit()
         if cur.rowcount:
             await admin_log("gift_hide", str(gift_id), "supply=0", actor_id=actor_id)
-            await callback.message.answer("Подарок скрыт из пользовательского каталога.")
+            await admin_show(callback, "Подарок скрыт из пользовательского каталога.")
         else:
-            await callback.message.answer("Подарок не найден.")
+            await admin_show(callback, "Подарок не найден.")
     elif action == "giftadd":
         ADMIN_INPUT[actor_id] = ("gift_name", {})
-        await callback.message.answer("Введите название подарка (до 80 символов).")
+        await admin_show(callback, "Введите название подарка (до 80 символов).")
     elif action == "tggifts":
         page = int(parts[2]) if len(parts) >= 3 and parts[2].lstrip("-").isdigit() else 0
         body, keyboard = await admin_telegram_gifts_page(page)
-        await callback.message.answer(body, reply_markup=keyboard)
+        await admin_show(callback, body, reply_markup=keyboard)
     elif action == "wggifts":
         body, keyboard = await admin_waysgram_gifts_page()
-        await callback.message.answer(body, reply_markup=keyboard)
+        await admin_show(callback, body, reply_markup=keyboard)
     elif action == "tgadd":
         ADMIN_INPUT[actor_id] = ("tgadd_id", None)
-        await callback.message.answer("Отправьте Telegram Gift ID. Проверю текущий и сохранённый исторический каталог; доступность покупки в Telegram не важна.")
+        await admin_show(callback, "Отправьте Telegram Gift ID. Проверю текущий и сохранённый исторический каталог; доступность покупки в Telegram не важна.")
     elif action == "tggift" and len(parts) == 3:
         card = await admin_telegram_gift_card(parts[2])
         if card:
-            await callback.message.answer(card[0], reply_markup=card[1])
+            await admin_show(callback, card[0], reply_markup=card[1])
         else:
-            await callback.message.answer("Подарок не найден.")
+            await admin_show(callback, "Подарок не найден.")
     elif action == "tgprice" and len(parts) == 3:
         ADMIN_INPUT[actor_id] = ("tgprice", parts[2])
-        await callback.message.answer("Введите цену в Stars (целое число от 0 до 1000000000). 0 — скрыть подарок.")
+        await admin_show(callback, "Введите цену в Stars (целое число от 0 до 1000000000). 0 — скрыть подарок.")
     elif action == "tgsupply" and len(parts) == 3:
         ADMIN_INPUT[actor_id] = ("tgsupply", parts[2])
-        await callback.message.answer("Введите, сколько штук продать (целое число от 0 до 1000000000). Уже проданные не считаются.")
+        await admin_show(callback, "Введите, сколько штук продать (целое число от 0 до 1000000000). Уже проданные не считаются.")
     elif action == "tghide" and len(parts) == 3:
         await set_telegram_gift_values(parts[2], 0, 0, actor_id=actor_id)
         card = await admin_telegram_gift_card(parts[2])
         if card:
-            await callback.message.answer(card[0], reply_markup=card[1])
+            await admin_show(callback, card[0], reply_markup=card[1])
     elif action == "tglist" and len(parts) == 3:
         gift_id = parts[2]
         if not waysgram_gifts.is_waysgram_gift(gift_id):
-            await callback.message.answer("Это не собственный подарок WaysGram.")
+            await admin_show(callback, "Это не собственный подарок WaysGram.")
         else:
             async with aiosqlite.connect(DATABASE_PATH) as db:
                 listed = await waysgram_gifts.is_listed(db, gift_id)
             await set_waysgram_gift_listed(gift_id, not listed, actor_id=actor_id)
             card = await admin_telegram_gift_card(gift_id)
             if card:
-                await callback.message.answer(card[0], reply_markup=card[1])
+                await admin_show(callback, card[0], reply_markup=card[1])
     elif action == "newacct":
         ADMIN_INPUT[actor_id] = ("newacct_number", None)
-        await callback.message.answer(
+        await admin_show(callback, 
             "Создание аккаунта. Введите номер: префикс и цифры (например, +44 7700 900123, +111 111111) "
             "или секретный номер: +111, +999, +0, +333, +666 — можно с цифрами после префикса "
             "(например, +0 000 0000).\n"
@@ -3475,7 +3702,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
         )
     elif action == "newuname":
         ADMIN_INPUT[actor_id] = ("newuname_name", None)
-        await callback.message.answer(
+        await admin_show(callback, 
             "Введите юзернейм от 2 до 32 символов: латиница, цифры и _, первый символ — буква (без @)."
         )
     elif action == "channels":
@@ -3493,7 +3720,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
         if not rows:
             body += "\n\nКаналов пока нет."
         keyboard_rows.append([("⬅️ В меню", "wgadm:home")])
-        await callback.message.answer(body, reply_markup=admin_keyboard(keyboard_rows))
+        await admin_show(callback, body, reply_markup=admin_keyboard(keyboard_rows))
     elif action == "channel" and len(parts) == 3:
         try:
             channel_id = int(parts[2])
@@ -3501,13 +3728,13 @@ async def admin_callback(callback: CallbackQuery) -> None:
             return
         card = await admin_channel_card(channel_id)
         if card:
-            await callback.message.answer(card[0], reply_markup=card[1])
+            await admin_show(callback, card[0], reply_markup=card[1])
         else:
-            await callback.message.answer("Канал не найден.")
+            await admin_show(callback, "Канал не найден.")
     elif action == "channeladmins" and len(parts) == 3:
         channel_id = int(parts[2])
         if not await admin_channel_card(channel_id):
-            await callback.message.answer("Канал не найден.")
+            await admin_show(callback, "Канал не найден.")
             return
         async with aiosqlite.connect(DATABASE_PATH) as db:
             db.row_factory = aiosqlite.Row
@@ -3528,7 +3755,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             for r in rows
         ]
         keyboard_rows.append([("⬅️ К каналу", f"wgadm:channel:{channel_id}")])
-        await callback.message.answer(
+        await admin_show(callback, 
             f"Администраторы канала #{channel_id}\n\n" +
             ("\n".join(lines) if lines else "Назначенных администраторов нет."),
             reply_markup=admin_keyboard(keyboard_rows),
@@ -3543,15 +3770,15 @@ async def admin_callback(callback: CallbackQuery) -> None:
             await db.commit()
         if cur.rowcount:
             await admin_log("channel_admin_remove", str(channel_id), f"telegram_id={target_id}", actor_id=actor_id)
-            await callback.message.answer(f"TG {target_id} удалён из администраторов канала #{channel_id}.")
+            await admin_show(callback, f"TG {target_id} удалён из администраторов канала #{channel_id}.")
         else:
-            await callback.message.answer("Назначение не найдено.")
+            await admin_show(callback, "Назначение не найдено.")
         card = await admin_channel_card(channel_id)
         if card:
-            await callback.message.answer(card[0], reply_markup=card[1])
+            await admin_show(callback, card[0], reply_markup=card[1])
     elif action == "channeldeleteask" and len(parts) == 3:
         channel_id = int(parts[2])
-        await callback.message.answer(
+        await admin_show(callback, 
             f"Удалить канал #{channel_id} вместе со всеми публикациями и администраторами?",
             reply_markup=admin_keyboard([
                 [("Подтвердить удаление", f"wgadm:channeldelete:{channel_id}")],
@@ -3566,7 +3793,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
             channel = await cur.fetchone()
             if not channel:
                 await db.rollback()
-                await callback.message.answer("Канал уже удалён или не найден.")
+                await admin_show(callback, "Канал уже удалён или не найден.")
                 return
             await db.execute("DELETE FROM channel_giveaway_entries WHERE giveaway_id IN (SELECT id FROM channel_giveaways WHERE channel_id=?)", (channel_id,))
             await db.execute("DELETE FROM channel_giveaways WHERE channel_id=?", (channel_id,))
@@ -3580,7 +3807,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
                 (actor_id, "channel_delete", str(channel_id), f"{channel[0]} @{channel[1]}", int(time.time())),
             )
             await db.commit()
-        await callback.message.answer(
+        await admin_show(callback, 
             f"Канал #{channel_id} удалён.",
             reply_markup=admin_keyboard([[("К списку каналов", "wgadm:channels")]]),
         )
@@ -3592,7 +3819,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
         body = "Последние подарки в инвентарях\n\n" + ("\n".join(
             f"{r['serial_number']} · {r['gift_name']} · владелец TG {r['owner_telegram_id']}" for r in rows
         ) if rows else "Выданных подарков пока нет.")
-        await callback.message.answer(body, reply_markup=admin_keyboard([[("⬅️ В меню", "wgadm:home")]]))
+        await admin_show(callback, body, reply_markup=admin_keyboard([[("⬅️ В меню", "wgadm:home")]]))
     elif action == "transactions":
         async with aiosqlite.connect(DATABASE_PATH) as db:
             db.row_factory = aiosqlite.Row
@@ -3601,7 +3828,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
         body = "Последние операции\n\n" + ("\n".join(
             f"{r['asset']} {r['amount']:+} · TG {r['telegram_id']} · баланс {r['balance_after']} · {r['reason']}" for r in rows
         ) if rows else "Операций пока нет.")
-        await callback.message.answer(body, reply_markup=admin_keyboard([[("⬅️ В меню", "wgadm:home")]]))
+        await admin_show(callback, body, reply_markup=admin_keyboard([[("⬅️ В меню", "wgadm:home")]]))
     elif action == "gifthistory":
         async with aiosqlite.connect(DATABASE_PATH) as db:
             db.row_factory = aiosqlite.Row
@@ -3610,7 +3837,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
         body = "История подарков\n\n" + ("\n".join(
             f"{r['event_type']} · {r['serial_number']} · {r['gift_name']} · {r['from_telegram_id'] or '—'} → {r['to_telegram_id']}" for r in rows
         ) if rows else "Операций с подарками пока нет.")
-        await callback.message.answer(body, reply_markup=admin_keyboard([[("⬅️ В меню", "wgadm:home")]]))
+        await admin_show(callback, body, reply_markup=admin_keyboard([[("⬅️ В меню", "wgadm:home")]]))
     elif action == "logs":
         async with aiosqlite.connect(DATABASE_PATH) as db:
             db.row_factory = aiosqlite.Row
@@ -3619,60 +3846,77 @@ async def admin_callback(callback: CallbackQuery) -> None:
         body = "Журнал администратора\n\n" + ("\n".join(
             f"{time.strftime('%m-%d %H:%M', time.gmtime(r['created_at']))} · {r['action']} · {r['target']} · {r['details']}" for r in rows
         ) if rows else "Записей пока нет.")
-        await callback.message.answer(body, reply_markup=admin_keyboard([[("⬅️ В меню", "wgadm:home")]]))
+        await admin_show(callback, body, reply_markup=admin_keyboard([[("⬅️ В меню", "wgadm:home")]]))
     elif action == "user" and len(parts) == 3:
         card = await admin_account_card(int(parts[2]))
-        await callback.message.answer(card[0], reply_markup=card[1]) if card else await callback.message.answer("Аккаунт не найден.")
+        await admin_show(callback, card[0], reply_markup=card[1]) if card else await admin_show(callback, "Аккаунт не найден.")
     elif action == "ban" and len(parts) == 3:
         user_id = int(parts[2])
         async with aiosqlite.connect(DATABASE_PATH) as db:
             cur = await db.execute("SELECT is_banned FROM accounts WHERE telegram_id=?", (user_id,))
             row = await cur.fetchone()
             if not row:
-                await callback.message.answer("Аккаунт не найден.")
+                await admin_show(callback, "Аккаунт не найден.")
                 return
             new_value = 0 if row[0] else 1
             await db.execute("UPDATE accounts SET is_banned=?,updated_at=? WHERE telegram_id=?", (new_value,int(time.time()),user_id))
             await db.commit()
         await admin_log("account_unban" if not new_value else "account_ban", str(user_id), actor_id=actor_id)
         card = await admin_account_card(user_id)
-        await callback.message.answer(card[0], reply_markup=card[1])
+        await admin_show(callback, card[0], reply_markup=card[1])
     elif action == "credit" and len(parts) == 4:
         asset, user_id = parts[2], int(parts[3])
         if asset not in ("stars", "grams"):
             return
         ADMIN_INPUT[actor_id] = ("credit", (asset, user_id))
-        await callback.message.answer(f"Введите количество {'Stars' if asset == 'stars' else 'Gram'} для начисления (1–1000000).")
+        await admin_show(callback, f"Введите количество {'Stars' if asset == 'stars' else 'Gram'} для начисления (1–1000000).")
     elif action == "transfer" and len(parts) == 3:
         user_id = int(parts[2])
         ADMIN_INPUT[actor_id] = ("transfer_serial", user_id)
-        await callback.message.answer(f"Введите серийный номер подарка, который сейчас принадлежит аккаунту {user_id}.")
+        await admin_show(callback, f"Введите серийный номер подарка, который сейчас принадлежит аккаунту {user_id}.")
     elif action == "nftgrant" and len(parts) == 3 and parts[2].isascii() and parts[2].isdigit():
         user_id = int(parts[2])
         if not await admin_account_card(user_id):
-            await callback.message.answer("Аккаунт не найден.")
+            await admin_show(callback, "Аккаунт не найден.")
             return
         catalog = await admin_grant_catalog()
         async with aiosqlite.connect(DATABASE_PATH) as db:
             cur = await db.execute("SELECT DISTINCT gift_id FROM telegram_mtproto_gift_attributes WHERE is_available=1")
             known = {str(row[0]) for row in await cur.fetchall()}
-        gifts = [gift for gift in catalog if gift['source'] == 'telegram'
-                 and (gift['id'] in known or gift_upgrades.pool_for_gift(gift['id'])[1])]
+        # Свои подарки (Mellstroy) тоже можно выдавать NFT: у них есть модели в бандле,
+        # а узоры и фоны приходят от подарка-донора.
+        gifts = [gift for gift in catalog
+                 if (gift['source'] == 'telegram'
+                     and (gift['id'] in known or gift_upgrades.pool_for_gift(gift['id'])[1]))
+                 or gift['source'] == 'waysgram']
         if not gifts:
-            await callback.message.answer("Нет коллекций с загруженными атрибутами.")
+            await admin_show(callback, "Нет коллекций с загруженными атрибутами.")
             return
         state = {"user_id": user_id, "gifts": gifts, "stage": "gift", "selected": {},
                  "token": secrets.token_hex(6), "expires": time.time() + 900}
         ADMIN_INPUT[actor_id] = ("nft_grant", state)
         text, keyboard = admin_nft_page(state)
-        await callback.message.answer(text, reply_markup=keyboard)
+        await admin_show(callback, text, reply_markup=keyboard)
     elif action == "nft" and len(parts) == 5:
         current = ADMIN_INPUT.get(actor_id)
         if (not current or current[0] != "nft_grant" or current[1]["token"] != parts[2]
                 or current[1]["stage"] != parts[3] or time.time() > current[1]["expires"]):
-            await callback.message.answer("Выбор устарел. Откройте выдачу NFT-подарка заново.")
+            await admin_show(callback, "Выбор устарел. Откройте выдачу NFT-подарка заново.")
             return
         state, stage, choice = current[1], parts[3], parts[4]
+        if re.fullmatch(r'o(?:all|[0-9]{1,3})', choice):
+            everything = (state['gifts'] if stage == 'gift'
+                          else state.get('options', {}).get(stage) or [])
+            letters = state.setdefault('letters', {}).setdefault(stage, _first_letters(everything))
+            if choice == 'oall':
+                state.setdefault('letter', {})[stage] = ''
+            elif int(choice[1:]) < len(letters):
+                state.setdefault('letter', {})[stage] = letters[int(choice[1:])]
+            else:
+                return
+            text, keyboard = admin_nft_page(state)
+            await admin_show(callback, text, reply_markup=keyboard)
+            return
         if not re.fullmatch(r'[ps][0-9]{1,6}', choice):
             return
         index = int(choice[1:])
@@ -3687,54 +3931,76 @@ async def admin_callback(callback: CallbackQuery) -> None:
                 options = await admin_nft_options(db, gift)
             if ADMIN_INPUT.get(actor_id) is not current or state['stage'] != stage:
                 return
-            if not all(options.get(slot) for slot in NFT_SLOTS):
-                await callback.message.answer("У коллекции нет полного набора доступных атрибутов. Выберите другой подарок.")
+            # Достаточно хотя бы одного слоя атрибутов: раньше требовался полный набор
+            # model+backdrop+pattern, и коллекция с моделями отказывала, если у неё
+            # не загружены узоры или фоны.
+            slots = [slot for slot in NFT_SLOTS if options.get(slot)]
+            if not slots:
+                await admin_show(callback, "У коллекции нет доступных атрибутов. Выберите другой подарок.")
                 return
-            state.update(gift=gift, options=options, stage=NFT_SLOTS[0])
+            state.update(gift=gift, options=options, slots=slots, stage=slots[0],
+                         letters={}, letter={})
             text, keyboard = admin_nft_page(state)
         else:
             options = state['options'][stage]
             if index >= len(options):
                 return
             state['selected'][stage] = options[index]
-            next_slot = NFT_SLOTS.index(stage) + 1
-            state['stage'] = NFT_SLOTS[next_slot] if next_slot < len(NFT_SLOTS) else 'confirm'
+            slots = state.get('slots') or list(NFT_SLOTS)
+            next_slot = slots.index(stage) + 1
+            state['stage'] = slots[next_slot] if next_slot < len(slots) else 'confirm'
             if state['stage'] == 'confirm':
                 ADMIN_INPUT[actor_id] = ('grant_count', state)
             text, keyboard = admin_nft_page(state)
-        await callback.message.answer(text, reply_markup=keyboard)
+        await admin_show(callback, text, reply_markup=keyboard)
     elif action == "grant" and len(parts) == 3 and parts[2].isdigit():
         user_id = int(parts[2])
         if not await admin_account_card(user_id):
-            await callback.message.answer("Аккаунт не найден.")
+            await admin_show(callback, "Аккаунт не найден.")
             return
         gifts = await admin_grant_catalog()
         state = {"user_id": user_id, "gifts": gifts, "token": secrets.token_hex(6), "expires": time.time() + 900}
         ADMIN_INPUT[actor_id] = ("grant_select", state)
         text, keyboard = admin_grant_page(state, 0)
-        await callback.message.answer(text, reply_markup=keyboard)
+        await admin_show(callback, text, reply_markup=keyboard)
+    elif action == "gletter" and len(parts) == 4:
+        current = ADMIN_INPUT.get(actor_id)
+        if (not current or current[0] != "grant_select" or current[1]["token"] != parts[2]
+                or time.time() > current[1]["expires"]):
+            await admin_show(callback, "Выбор устарел. Откройте выдачу подарков заново.")
+            return
+        state = current[1]
+        letters = state.setdefault("letters", _first_letters(state["gifts"]))
+        if parts[3] == "all":
+            state["letter"] = ""
+        elif parts[3].isdigit() and int(parts[3]) < len(letters):
+            state["letter"] = letters[int(parts[3])]
+        else:
+            return
+        text, keyboard = admin_grant_page(state, 0)
+        await admin_show(callback, text, reply_markup=keyboard)
     elif action in {"gpage", "gsel"} and len(parts) == 4:
         current = ADMIN_INPUT.get(actor_id)
         if (not current or current[0] != "grant_select" or current[1]["token"] != parts[2]
                 or time.time() > current[1]["expires"] or not parts[3].isascii() or not parts[3].isdigit()):
-            await callback.message.answer("Выбор устарел. Откройте выдачу подарков заново.")
+            await admin_show(callback, "Выбор устарел. Откройте выдачу подарков заново.")
             return
         state = current[1]
         index = int(parts[3])
         if action == "gpage":
             text, keyboard = admin_grant_page(state, index)
-            await callback.message.answer(text, reply_markup=keyboard)
+            await admin_show(callback, text, reply_markup=keyboard)
         elif index >= len(state["gifts"]):
-            await callback.message.answer("Подарок не найден. Откройте список заново.")
+            await admin_show(callback, "Подарок не найден. Откройте список заново.")
         else:
             gift = state["gifts"][index]
             ADMIN_INPUT[actor_id] = ("grant_count", {"user_id": state["user_id"], "gift": gift, "expires": state["expires"]})
-            await callback.message.answer(
+            await admin_show(callback, 
                 f"Подарок: {gift['name']}\nПолучатель: аккаунт {state['user_id']}.\n"
                 f"Введите количество от 1 до {GRANT_MAX_QUANTITY}. Бесплатная выдача не изменит остаток магазина.",
                 reply_markup=admin_keyboard([[("Отмена", f"wgadm:user:{state['user_id']}")]]))
     elif action == "grantgift":
-        await callback.message.answer("Эта кнопка устарела. Откройте выдачу подарков в карточке аккаунта.")
+        await admin_show(callback, "Эта кнопка устарела. Откройте выдачу подарков в карточке аккаунта.")
     elif action == "usergifts" and len(parts) == 3:
         user_id = int(parts[2])
         async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -3744,7 +4010,7 @@ async def admin_callback(callback: CallbackQuery) -> None:
         body = f"Подарки аккаунта {user_id}\n\n" + ("\n".join(
             f"{r['serial_number']} · {r['gift_name']}" for r in rows
         ) if rows else "У аккаунта пока нет подарков.")
-        await callback.message.answer(body, reply_markup=admin_keyboard([[("⬅️ К аккаунту", f"wgadm:user:{user_id}")]]))
+        await admin_show(callback, body, reply_markup=admin_keyboard([[("⬅️ К аккаунту", f"wgadm:user:{user_id}")]]))
 
 @router.message(F.text)
 async def admin_text_input(message: Message) -> None:
