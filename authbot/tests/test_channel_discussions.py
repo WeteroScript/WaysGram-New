@@ -296,3 +296,44 @@ def test_lost_discussion_root_is_recreated(env) -> None:
                 assert (await cur.fetchone())[0] == healed_root
 
     run(scenario())
+
+
+def test_startup_restores_missing_discussion_roots(env) -> None:
+    """Старт сервера сам лечит ссылки на удалённые корни — без похода в комментарии."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            owner, subscriber = headers(101), headers(102)
+            channel = await client.post("/api/channels", headers=owner,
+                json={"title": "Startup", "username": "startup_channel", "is_public": True})
+            cid = channel.json()["id"]
+            group = await client.post("/api/groups", headers=owner, json={"title": "Startup chat"})
+            gid = group.json()["id"]
+            assert (await client.put(f"/api/channels/{cid}/discussion-group", headers=owner,
+                                     json={"group_id": gid})).status_code == 200
+            post = await client.post(f"/api/channels/{cid}/messages", headers=owner,
+                                     json={"body": "стартовый пост"})
+            pid = post.json()["id"]
+            first = await client.get(f"/api/channels/{cid}/messages/{pid}/discussion", headers=owner)
+            lost_root = first.json()["root_message_id"]
+            async with aiosqlite.connect(path) as db:
+                await db.execute("DELETE FROM group_messages WHERE id=? AND group_id=?",
+                                 (lost_root, gid))
+                await db.commit()
+
+        handler = next((hook for hook in app.router.on_startup
+                        if getattr(hook, "__name__", "") == "heal_missing_discussion_roots"), None)
+        assert handler is not None, "стартовый хилер не зарегистрирован"
+        await handler()
+
+        async with await client_for(app) as client:
+            healed = await client.get(f"/api/channels/{cid}/messages/{pid}/discussion", headers=subscriber)
+            assert healed.status_code == 200, healed.text
+            root = healed.json()["root_message_id"]
+            assert root != lost_root
+            messages = await client.get(f"/api/groups/{gid}/messages?message_ids={root}",
+                                        headers=subscriber)
+            assert [item["id"] for item in messages.json()["messages"]] == [root]
+
+    run(scenario())

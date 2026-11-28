@@ -757,6 +757,11 @@ ch=23 post=34 group=4 root=70 row=NO  topic=-    send_as=-  comments=2 pre_histo
 `test_lost_discussion_root_is_recreated`. Удаление сообщений группы ссылку не трогает — лечится
 при следующем открытии комментариев, комментарии при этом сохраняются.
 
+Дополнительно те же потерянные корни восстанавливаются на старте сервера
+(`heal_missing_discussion_roots`): иначе исправление ждало бы, пока кто-нибудь нажмёт
+«прокомментировать». Регресс: `test_startup_restores_missing_discussion_roots`.
+Сборка помечена `Fragment · 28.11.2026 · r5`.
+
 ### 8.2. Эмодзи: второй объект поверх играющего
 
 `EmojiAnimationsOverlay.createDrawingObject` считает анимации по `messageId` и разрешает до

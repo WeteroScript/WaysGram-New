@@ -289,7 +289,7 @@ def test_gift_card_has_no_debug_text(env) -> None:
             assert 'class="diag"' not in body
             assert "__PAGE_STAMP__" not in body
             # Штамп остался один — в подсказке под вкладками.
-            assert body.count("Fragment · 28.11.2026 · r4") == 1
+            assert body.count("Fragment · 28.11.2026 · r5") == 1
 
     run(scenario())
 

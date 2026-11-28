@@ -17084,6 +17084,45 @@ def build_messenger_router(
                     LOGGER.warning("Inactive account scan failed (%s)", type(exc).__name__)
             await asyncio.sleep(1.0)
 
+    async def heal_discussion_roots() -> int:
+        """Пересоздаёт корни обсуждений, чьи сообщения пропали из группы.
+
+        Клиент открывает тред по id корня: пока строка `group_messages` отсутствует,
+        `/messages?message_ids=` отвечает пусто и пост выглядит удалённым из группы.
+        Публикация в канале при этом жива, поэтому корень восстанавливается из неё.
+        """
+        healed = 0
+        try:
+            async with aiosqlite.connect(db_path()) as db:
+                db.row_factory = aiosqlite.Row
+                cur = await db.execute(
+                    """SELECT d.channel_id AS channel_id,d.post_id AS post_id
+                       FROM channel_post_discussions d
+                       WHERE NOT EXISTS (SELECT 1 FROM group_messages m
+                                         WHERE m.id=d.root_message_id AND m.group_id=d.group_id)"""
+                )
+                broken = list(await cur.fetchall())
+            for row in broken:
+                try:
+                    async with aiosqlite.connect(db_path()) as db:
+                        db.row_factory = aiosqlite.Row
+                        await db.execute("BEGIN IMMEDIATE")
+                        await ensure_post_discussion(db, int(row["channel_id"]), int(row["post_id"]))
+                        await db.commit()
+                    healed += 1
+                except Exception as exc:  # noqa: BLE001 - один пост не должен ломать старт
+                    LOGGER.warning("discussion root heal failed for post %s (%s)",
+                                   row["post_id"], type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - в урезанной схеме таблиц может не быть
+            LOGGER.warning("discussion root scan failed (%s)", type(exc).__name__)
+        return healed
+
+    @router.on_event("startup")
+    async def heal_missing_discussion_roots() -> None:
+        healed = await heal_discussion_roots()
+        if healed:
+            LOGGER.info("Restored %d missing discussion roots", healed)
+
     @router.on_event("startup")
     async def start_scheduled_message_worker() -> None:
         nonlocal scheduled_worker_task
