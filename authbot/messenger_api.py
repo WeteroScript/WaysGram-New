@@ -583,28 +583,28 @@ def _enrich_collectible_backdrop_colors(
     if not isinstance(traits, dict):
         return False
     backdrop = traits.get("backdrop")
-    if isinstance(backdrop, dict):
-        name = backdrop.get("name")
-    elif isinstance(backdrop, str):
-        name = backdrop
-    else:
+    if isinstance(backdrop, str):
+        backdrop = {"name": backdrop}
+        traits["backdrop"] = backdrop
+    if not isinstance(backdrop, dict):
         return False
+    name = backdrop.get("name")
     wanted = _normalise_attribute_name(name)
     if not wanted:
         return False
+    # 1) The name alone is enough: the palette table is global, so a row that carries
+    #    somebody else's preview colours is repainted even when the gift has no pool.
+    changed = gift_upgrades.align_backdrop_to_palette(backdrop)
     _key, pool = gift_upgrades.pool_for_gift(gift_id, gift_title)
     if not pool:
-        return False
+        return changed
+    # 2) Fallback for names the global table dropped as ambiguous: use this gift's pool.
     matches = [entry for entry in pool.get("backdrops") or []
                if isinstance(entry, list) and len(entry) >= 6
                and _normalise_attribute_name(entry[0]) == wanted]
     if len(matches) != 1:
-        return False
+        return changed
     entry = matches[0]
-    if isinstance(backdrop, str):
-        backdrop = {"name": backdrop}
-        traits["backdrop"] = backdrop
-    changed = False
     for key, value in zip(
         ("center_color", "edge_color", "pattern_color", "text_color"), entry[2:6]
     ):

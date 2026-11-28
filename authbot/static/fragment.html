@@ -521,11 +521,14 @@
     return "#" + hex;
   }
 
+  /* Ключ палитры: те же правила, что у сервера (gift_upgrades.palette_key) — всё, кроме
+     букв и цифр, выбрасывается: в живых строках встречаются невидимые символы и
+     типографские кавычки, и точное сравнение промахивалось мимо палитры. */
   function backdropKey(value) {
-    return String(value == null ? "" : value)
-      .replace(/[\u2019\u2018\u02bc\u00b4`\u2032]/g, "'")
-      .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212\u2043]/g, "-")
-      .replace(/\u00a0/g, " ")
+    var text = String(value == null ? "" : value);
+    try { text = text.normalize("NFKC"); } catch (error) { /* старый WebView */ }
+    return text
+      .replace(/[^0-9a-zа-я\s]+/gi, "")
       .replace(/\s+/g, " ")
       .trim().toLowerCase();
   }

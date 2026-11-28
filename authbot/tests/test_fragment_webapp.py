@@ -218,3 +218,12 @@ def test_page_seeds_palettes_from_the_embedded_table(env) -> None:
     assert "window.__WAYSGRAM_BACKDROPS__" in page
     seed = page[page.index("var backdropPalettes"):page.index("var artCache")]
     assert "__WAYSGRAM_BACKDROPS__" in seed
+
+
+def test_page_drops_invisible_characters_when_matching_a_palette() -> None:
+    page = PAGE.read_text(encoding="utf-8")
+    body = page[page.index("function backdropKey(value)"):page.index("function paletteFor(")]
+    # Всё, кроме букв и цифр, выбрасывается — иначе невидимый символ в имени
+    # «Black» промахивается мимо таблицы и карточка красится цветами записи.
+    assert "normalize(\"NFKC\")" in body
+    assert "replace(/[^0-9a-zа-я\\s]+/gi, \"\")" in body

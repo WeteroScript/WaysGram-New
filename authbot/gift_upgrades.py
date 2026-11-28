@@ -172,13 +172,39 @@ _DASHES = "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\u2043"
 
 
 def palette_key(value: Any) -> str:
-    """Normalised backdrop name: the palette belongs to the name, not to the row."""
+    """Normalised backdrop name: the palette belongs to the name, not to the row.
+
+    Everything that is not a letter, a digit or a space is dropped: live rows carry
+    invisible companions (zero-width spaces, variation selectors) and typographic
+    apostrophes, and an exact string compare would silently miss the palette and let
+    the row paint its own foreign colours.
+    """
     text = unicodedata.normalize("NFKC", str(value or ""))
-    for mark in _APOSTROPHES:
-        text = text.replace(mark, "'")
-    for mark in _DASHES:
-        text = text.replace(mark, "-")
-    return " ".join(text.replace("\u00a0", " ").split()).casefold()
+    text = "".join(
+        character for character in text
+        if character.isalnum() or character.isspace()
+    )
+    return " ".join(text.split()).casefold()
+
+
+def align_backdrop_to_palette(backdrop: dict[str, Any]) -> bool:
+    """Replaces the four colours of a backdrop trait by the official palette.
+
+    The name is global, so this needs neither the gift id nor the collection pool: a row
+    that came from somebody else's preview table (for example magenta colours under the
+    name "Black") is repainted with Telegram's own palette. Unknown names are left alone.
+    """
+    if not isinstance(backdrop, dict):
+        return False
+    colours = backdrop_palettes().get(palette_key(backdrop.get("name")))
+    if not colours:
+        return False
+    changed = False
+    for key, value in colours.items():
+        if backdrop.get(key) != value:
+            backdrop[key] = value
+            changed = True
+    return changed
 
 
 def backdrop_palettes() -> dict[str, dict[str, int]]:

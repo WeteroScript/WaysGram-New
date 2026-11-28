@@ -734,6 +734,34 @@ def test_backdrop_palettes_are_global_by_name() -> None:
     assert 0x7C2A58 not in {value for palette in palettes.values() for value in palette.values()}
 
 
+def test_palette_repaints_a_row_with_foreign_colours_by_name_alone() -> None:
+    """Невидимые символы в имени и отсутствие пула не должны оставлять чужие цвета.
+
+    С устройства приходил лот с фоном «Black» и маджентовыми цветами (#7c2a58/#711e4c):
+    строка приехала из чужой превью-таблицы, а точное сравнение имени промахивалось.
+    """
+    import gift_upgrades
+
+    assert gift_upgrades.palette_key("Black") == gift_upgrades.palette_key(" Black\u200b ")
+    assert gift_upgrades.palette_key("Black\ufe0f") == "black"
+    assert gift_upgrades.palette_key("Eve\u2019s Apple") == gift_upgrades.palette_key("Eves Apple")
+
+    backdrop = {
+        "name": "Black\u200b",
+        "center_color": 0x7C2A58,
+        "edge_color": 0x652548,
+        "pattern_color": 0x711E4C,
+        "text_color": 0x000000,
+    }
+    assert gift_upgrades.align_backdrop_to_palette(backdrop) is True
+    assert backdrop["center_color"] == 0x363738
+    assert backdrop["pattern_color"] == 0x6C6868
+    assert backdrop["text_color"] == 0x8C8F91
+    # Повторный вызов уже ничего не меняет, незнакомое имя не трогаем.
+    assert gift_upgrades.align_backdrop_to_palette(backdrop) is False
+    assert gift_upgrades.align_backdrop_to_palette({"name": "Неизвестный", "center_color": 1}) is False
+
+
 def test_rolled_backdrop_colours_follow_the_pool_palette() -> None:
     """Цвета ролла берутся из официальной палитры записи с этим именем.
 
