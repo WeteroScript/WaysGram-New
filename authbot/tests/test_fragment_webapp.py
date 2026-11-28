@@ -258,7 +258,7 @@ def test_detail_card_shows_the_backdrop_diagnostics(env) -> None:
             for marker in ("codes=", "палитра: ", "colorFor=", "pattern=", "таблица палитр="):
                 assert marker in body, marker
             # Штамп подставлен и в подсказку, и в отладочную строку.
-            assert body.count("Fragment · 28.11.2026 · diag1") == 2
+            assert body.count("Fragment · 28.11.2026 · diag2") == 2
             assert "__PAGE_STAMP__" not in body
 
     run(scenario())
@@ -293,3 +293,34 @@ def test_prices_use_own_svg_icons_instead_of_emoji(env) -> None:
             assert 'bindCurrencyField("sell-currency")' in body
 
     run(scenario())
+
+
+def test_color_hex_converts_numbers_and_keeps_short_hex() -> None:
+    """Число из API — всегда число: 921359 (0x0E0F0F) не должно стать «#921359».
+
+    Именно на этом ломался фон «Black»: тёмно-серый край превращался в маджентовый,
+    а центр (3553080, семь цифр) оставался правильным — отсюда маджентовый градиент.
+    """
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        import pytest
+
+        pytest.skip("node недоступен: JS-функцию нечем выполнить")
+    page = PAGE.read_text(encoding="utf-8")
+    start = page.index("function colorHex(value)")
+    body = page[start:page.index("function backdropKey(value)")]
+    values = [921359, 3553080, 16777215, 0, "#fff", "#0e0f0f", None, "", 0x6C6868]
+    script = (
+        body
+        + "var out = " + json.dumps(values) + ".map(colorHex);"
+        + "process.stdout.write(JSON.stringify(out));"
+    )
+    result = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [
+        "#0e0f0f", "#363738", "#ffffff", "#000000", "#fff", "#0e0f0f", "", "", "#6c6868",
+    ]

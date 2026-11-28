@@ -603,11 +603,18 @@
     });
   }
 
+  /* Цвет из API — это ЧИСЛО (0x0E0F0F = 921359). Раньше любая строка из шести
+     шестнадцатеричных символов принималась за готовый HEX, а «921359» под это правило
+     подходит целиком: тёмно-серый фон «Black» превращался в маджентовый #921359, и
+     карточка красилась чужим цветом. Число теперь всегда переводится в HEX. */
   function colorHex(value) {
     if (value === null || value === undefined || value === "") { return ""; }
-    var raw = String(value).trim();
-    if (/^#[0-9a-f]{3,6}$/i.test(raw)) { return raw; }
-    if (/^[0-9a-f]{6}$/i.test(raw)) { return "#" + raw; }
+    if (typeof value === "string") {
+      var raw = value.trim();
+      if (/^#[0-9a-f]{3}$/i.test(raw) || /^#[0-9a-f]{6}$/i.test(raw)) { return raw; }
+      if (raw === "") { return ""; }
+      value = Number(raw);
+    }
     var number = Number(value);
     if (!isFinite(number) || number < 0 || number > 0xFFFFFF) { return ""; }
     var hex = Math.floor(number).toString(16);
