@@ -55,6 +55,15 @@ class CommentsAndReactions(unittest.TestCase):
 
     # ------------------------------------------------------------ комментарии
 
+    def test_discussion_requests_carry_the_session_token(self):
+        """Треды не должны уходить без Authorization: иначе 401 → «пост удалён»."""
+        threads = self.read(JAVA + "tgnet/WaysGramThreads.java")
+        self.assertIn("if (TextUtils.isEmpty(token)) {", threads)
+        self.assertIn("token = WaysGramApi.getToken(account);", threads)
+        self.assertIn("boolean threadRequest = request instanceof TLRPC.TL_messages_getDiscussionMessage",
+                      self.transport)
+        self.assertIn("|| threadRequest ? WaysGramApi.getToken(account) : null;", self.transport)
+
     def test_new_channel_creates_a_discussion_group(self):
         self.assertIn('comments = payload.get("comments", True)', self.server)
         self.assertIn("create_channel_discussion_group(", self.server)

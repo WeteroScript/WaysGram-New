@@ -221,6 +221,11 @@ public class WaysGramTransport {
                 && ((TLRPC.TL_messages_search) request).filter instanceof TLRPC.TL_inputMessagesFilterPinned;
         boolean transcriptionRequest = request instanceof TLRPC.TL_messages_transcribeAudio;
         boolean draftRequest = request instanceof TLRPC.TL_messages_saveDraft || request instanceof TLRPC.TL_messages_getAllDrafts;
+        // Треды тоже требуют авторизации: без захваченного токена getDiscussionMessage уходил
+        // без Authorization, получал 401 и превращался в «пост удалён из группы обсуждения».
+        boolean threadRequest = request instanceof TLRPC.TL_messages_getDiscussionMessage
+                || request instanceof TLRPC.TL_messages_getReplies
+                || request instanceof TLRPC.TL_messages_readDiscussion;
         boolean scheduledRequest = request instanceof WaysGramScheduled.RescheduleRequest
                 || request instanceof TLRPC.TL_messages_getScheduledHistory
                 || request instanceof TLRPC.TL_messages_getScheduledMessages
@@ -236,7 +241,7 @@ public class WaysGramTransport {
                 && !WaysGramBotFather.is(textSend.peer.user_id);
         final boolean groupPaidRequest = groupPaidMessageRequest(request);
         final boolean paidMessageRequest = directText || groupPaidRequest;
-        final String reactionToken = reactionRequest || typingRequest || pinRequest || pinReadRequest || mediaReadRequest || transcriptionRequest || draftRequest || scheduledRequest || paidMessageRequest ? WaysGramApi.getToken(account) : null;
+        final String reactionToken = reactionRequest || typingRequest || pinRequest || pinReadRequest || mediaReadRequest || transcriptionRequest || draftRequest || scheduledRequest || paidMessageRequest || threadRequest ? WaysGramApi.getToken(account) : null;
         final long queuedAt = android.os.SystemClock.elapsedRealtime();
         java.util.concurrent.Executor executor = reactionRequest ? reactionQueue(account)
                 : typingRequest ? typingQueue(account) : pinRequest ? pinQueue(account) : draftRequest ? draftQueue(account) : WaysGramApi.NETWORK;

@@ -786,3 +786,27 @@ ch=23 post=34 group=4 root=70 row=NO  topic=-    send_as=-  comments=2 pre_histo
 не видно, какой из них отвечает пусто. Добавлен кольцевой буфер: middleware пишет код ответа,
 метод, путь и ids для этих запросов, `/fragment/discussion-log` отдаёт их текстом.
 Сборка помечена `Fragment · 28.11.2026 · r8` (r7 пришлось перевыпустить: диагностический блок попал внутрь `except` в middleware и все запросы падали с `UnboundLocalError`; регресс — `tests/test_bot_middleware.py`).
+
+### 8.4. Настоящая причина «пост удалён из группы обсуждения»: треды без токена
+
+Журнал `/fragment/discussion-log` с устройства показал:
+
+```
+401 GET /api/channels/23/messages/80/discussion 2ms   (шесть раз)
+200 GET /api/channels/23/messages?message_ids=63 23ms
+```
+
+Сервер отвечал 401 за 2 мс, то есть до базы дело не доходило — приходил запрос **без заголовка
+`Authorization`**. Причина в клиенте: `WaysGramTransport.execute` захватывает токен только для
+узкого списка запросов (реакции, набор текста, черновики, закреп, оплаченные сообщения), а
+`messages.getDiscussionMessage`/`messages.getReplies` в этот список не входили, поэтому в
+`WaysGramThreads` приходил `token == null` и `WaysGramApi.request(..., null, ...)` не ставил
+заголовок. На 401 клиент показывает `R.string.ChannelPostDeleted` — «Этот пост был удалён из
+группы для обсуждения», хотя пост и тред целы (что и подтверждал `/fragment/discussion-report`
+с `row=yes` у обоих постов).
+
+Правка клиентская: `WaysGramThreads.handle` берёт текущий токен сессии, если вызывающий его не
+передал, а `WaysGramTransport` дополнительно захватывает токен для `getDiscussionMessage`,
+`getReplies` и `readDiscussion` (чтобы работала прежняя проверка «токен не сменился»).
+Регресс: `scripts/test_android_comments_and_reactions.py::test_discussion_requests_carry_the_session_token`.
+Требуется пересборка APK.

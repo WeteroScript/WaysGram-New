@@ -26,6 +26,12 @@ public final class WaysGramThreads {
     }
 
     public static TLObject handle(int account, TLObject request, long selfId, String token) throws WaysGramApi.ApiException {
+        // Транспорт захватывает токен только для узкого списка запросов, и тредам его не давал:
+        // getDiscussionMessage/getReplies уходили без заголовка Authorization, сервер отвечал 401,
+        // а клиент под постом показывал «Этот пост был удалён из группы для обсуждения».
+        if (TextUtils.isEmpty(token)) {
+            token = WaysGramApi.getToken(account);
+        }
         if (request instanceof TLRPC.TL_messages_getDiscussionMessage) {
             return discussion(account, (TLRPC.TL_messages_getDiscussionMessage) request, selfId, token);
         } else if (request instanceof TLRPC.TL_messages_getReplies) {
