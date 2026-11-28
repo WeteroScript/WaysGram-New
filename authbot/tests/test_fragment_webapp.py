@@ -262,3 +262,34 @@ def test_detail_card_shows_the_backdrop_diagnostics(env) -> None:
             assert "__PAGE_STAMP__" not in body
 
     run(scenario())
+
+
+def test_prices_use_own_svg_icons_instead_of_emoji(env) -> None:
+    """Звезда и Gram — свои SVG, а не ⭐/💎: эмодзи рисует системный шрифт, и на MIUI
+    они выглядели по-разному в одной и той же строке цены."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            body = (await client.get("/fragment")).text
+            # Эмодзи в разметке больше нет вовсе.
+            assert "\u2b50" not in body
+            assert "\U0001f48e" not in body
+            # Спрайт с обеими картинками и иконка-хелпер.
+            assert '<symbol id="i-star"' in body
+            assert '<symbol id="i-gram"' in body
+            assert 'href="#i-' in body
+            assert "function ico(name)" in body
+            assert "function currencyIcon(currency)" in body
+            # Цена строится через иконку, а не через esc(текст с эмодзи).
+            label = body[body.index("function priceLabel(item, amount)"):]
+            label = label[:label.index("function currencyField")]
+            assert "currencyIcon(" in label
+            assert "esc(" not in label
+            # В <option> SVG не вставить, поэтому иконка живёт рядом с полем.
+            assert "function currencyField(id, selected)" in body
+            assert "function bindCurrencyField(id)" in body
+            assert 'bindCurrencyField("list-currency")' in body
+            assert 'bindCurrencyField("sell-currency")' in body
+
+    run(scenario())

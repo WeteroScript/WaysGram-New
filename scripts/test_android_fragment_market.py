@@ -54,7 +54,9 @@ class FragmentMiniAppChecks(unittest.TestCase):
         self.assertIn("fragment.html", server)
         api = (ROOT / "authbot" / "messenger_api.py").read_text(encoding="utf-8")
         self.assertIn("import fragment_webapp", api)
-        self.assertIn("fragment_webapp.register_routes(router)", api)
+        # mini app получает путь к базе — только для отчёта о фонах (`/fragment/backdrop-report`).
+        self.assertIn("fragment_webapp.register_routes(router", api)
+        self.assertIn("db_path=db_path", api)
 
     def test_page_has_the_three_tabs_of_fragment(self):
         for tab in ("Юзернеймы", "Подарки", "Инвентарь"):

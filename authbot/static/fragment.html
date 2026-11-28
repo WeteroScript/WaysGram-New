@@ -189,6 +189,20 @@
   .inventory-withdraw[disabled] { opacity: .5; }
 
   .hint { margin: 6px 12px; }
+  .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+  .ico {
+    width: 1em; height: 1em; display: inline-block; flex: none;
+    vertical-align: -0.14em; margin-right: .18em;
+  }
+  .value.big .ico, .amount .ico { width: 1.05em; height: 1.05em; margin-right: .22em; }
+  .primary .ico { vertical-align: -0.16em; }
+  .currency-field { position: relative; }
+  .currency-field .currency-icon {
+    position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+    display: flex; width: 17px; height: 17px; pointer-events: none; color: var(--muted);
+  }
+  .currency-field .currency-icon .ico { margin: 0; width: 100%; height: 100%; }
+  .currency-field select.field { padding-left: 38px; }
   .diag {
     margin: 8px 12px 0; padding: 8px 10px; border-radius: 10px;
     background: var(--card); color: var(--muted); border: 1px solid var(--line);
@@ -302,6 +316,43 @@
 <script defer src="/fragment/assets/lottie_light.min.js"></script>
 </head>
 <body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-star" viewBox="0 0 24 24">
+    <linearGradient id="i-star-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd75e"/>
+      <stop offset=".55" stop-color="#f7b731"/>
+      <stop offset="1" stop-color="#e0900f"/>
+    </linearGradient>
+    <path d="M12.00 2.80 L14.44 9.04 L21.13 9.43 L15.95 13.68 L17.64 20.17 L12.00 16.55 L6.36 20.17 L8.05 13.68 L2.87 9.43 L9.56 9.04 Z"
+          fill="url(#i-star-fill)" stroke="url(#i-star-fill)" stroke-width="2.6"
+          stroke-linejoin="round" stroke-linecap="round"/>
+    <linearGradient id="i-star-sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".32"/>
+      <stop offset=".52" stop-color="#ffffff" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <path d="M12.00 2.80 L14.44 9.04 L21.13 9.43 L15.95 13.68 L17.64 20.17 L12.00 16.55 L6.36 20.17 L8.05 13.68 L2.87 9.43 L9.56 9.04 Z"
+          fill="url(#i-star-sheen)" stroke="url(#i-star-sheen)" stroke-width="2.6"
+          stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="i-gram" viewBox="0 0 24 24">
+    <linearGradient id="i-gram-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8ae6ff"/>
+      <stop offset=".45" stop-color="#33a2ff"/>
+      <stop offset="1" stop-color="#1b45c8"/>
+    </linearGradient>
+    <path d="M8.60 3.60 H15.40 L21.40 9.40 L12 20.60 L2.60 9.40 Z" fill="url(#i-gram-fill)"/>
+    <path d="M2.60 9.40 H21.40 L12 20.60 Z" fill="#0d2f9a" opacity=".28"/>
+    <path d="M8.60 3.60 H15.40 L14.10 9.40 H9.90 Z" fill="#ffffff" opacity=".45"/>
+    <path d="M9.90 9.40 L12 20.60 L2.60 9.40 Z" fill="#ffffff" opacity=".16"/>
+    <path d="M8.60 3.60 H15.40 L21.40 9.40 L12 20.60 L2.60 9.40 Z"
+          fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.1"
+          stroke-linejoin="round"/>
+    <path d="M2.60 9.40 H21.40 M8.60 3.60 L9.90 9.40 M15.40 3.60 L14.10 9.40"
+          fill="none" stroke="#ffffff" stroke-opacity=".38" stroke-width=".9"
+          stroke-linejoin="round"/>
+  </symbol>
+</svg>
 <header class="brand">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.4 2.2l19.4 9.1c.5.2.5.9 0 1.1l-8 3.4-3.4 8c-.2.5-.9.5-1.1 0L2.4 3.3c-.2-.5.3-1 .8-.9z"/></svg>
   <span class="wordmark">FRAGMENT</span>
@@ -513,10 +564,43 @@
       ? Number(item.price_grams || 0) : Number(item.price_stars || 0);
   }
 
+  /* Свои иконки вместо эмодзи звезды и камня: эмодзи рисуются системным шрифтом, и на
+     MIUI они выглядели по-разному в каждой строке. SVG одинаков везде. */
+  function ico(name) {
+    return '<svg class="ico ico-' + name + '" aria-hidden="true" focusable="false">'
+      + '<use href="#i-' + name + '"></use></svg>';
+  }
+
+  function currencyIcon(currency) {
+    return ico(currency === "stars" ? "star" : "gram");
+  }
+
   function priceLabel(item, amount) {
     var value = amount === undefined ? priceOf(item) : Number(amount || 0);
     return currencyOf(item) === "grams"
-      ? "💎 " + num(value) + " Gram" : "⭐ " + num(value) + " Stars";
+      ? currencyIcon("grams") + num(value) + " Gram"
+      : currencyIcon("stars") + num(value) + " Stars";
+  }
+
+  /* Поле выбора валюты: в <option> нельзя вставить SVG, поэтому иконка живёт рядом
+     с полем и меняется по выбору. */
+  function currencyField(id, selected) {
+    var current = selected === "stars" ? "stars" : "grams";
+    return '<div class="currency-field">'
+      + '<span class="currency-icon">' + currencyIcon(current) + "</span>"
+      + '<select class="field" id="' + id + '">'
+      + '<option value="grams"' + (current === "grams" ? " selected" : "") + ">Gram</option>"
+      + '<option value="stars"' + (current === "stars" ? " selected" : "") + ">Stars</option>"
+      + "</select></div>";
+  }
+
+  function bindCurrencyField(id) {
+    var select = $(id);
+    if (!select) { return; }
+    var holder = select.parentNode.querySelector(".currency-icon");
+    select.addEventListener("change", function () {
+      if (holder) { holder.innerHTML = currencyIcon(select.value); }
+    });
   }
 
   function colorHex(value) {
@@ -991,7 +1075,7 @@
       html += '<div class="trow" data-name="' + esc(name) + '">'
         + '<div><div class="name">@' + esc(name) + '<span class="badge green">Продажа</span>'
         + '</div><div class="sub">' + esc(name) + '.t.me</div></div>'
-        + '<div class="side"><div class="amount">' + esc(priceLabel(item)) + '</div>'
+        + '<div class="side"><div class="amount">' + priceLabel(item) + '</div>'
         + '<div class="state green">Фиксированная цена</div></div>'
         + '<div class="chev">›</div></div>';
     });
@@ -1010,15 +1094,15 @@
         var entityLabel = item.entity_type === "channel" ? "Канал"
           : (item.entity_type === "group" ? "Группа"
             : (item.entity_type === "account" ? "Аккаунт" : "Юзернейм"));
-        var subtitle = item.listing_id
+        // Цена внутри подписи содержит SVG-иконку, поэтому префикс экранируется отдельно.
+        var prefix = item.entity_type
+          ? entityLabel + (item.entity_title ? " · " + item.entity_title : "") + " · " : "";
+        var note = item.listing_id
           ? "На продаже · " + priceLabel(item)
           : (item.frozen ? "В вашем профиле · временно нельзя перепродать" : "В вашем профиле");
-        if (item.entity_type) {
-          subtitle = entityLabel + (item.entity_title ? " · " + item.entity_title : "") + " · " + subtitle;
-        }
         mineHtml += '<div class="card" data-name="' + esc(item.name) + '" style="cursor:pointer;">'
           + '<div class="value">@' + esc(item.name) + "</div>"
-          + '<div class="note">' + esc(subtitle) + "</div></div>";
+          + '<div class="note">' + esc(prefix) + note + "</div></div>";
       });
     }
     $("my-names").innerHTML = mineHtml;
@@ -1088,7 +1172,7 @@
     }
     if (listed) {
       html += '<div class="kv"><span class="k">Цена</span><span class="v">'
-        + esc(priceLabel({ currency: saleCurrency }, price)) + "</span></div>";
+        + priceLabel({ currency: saleCurrency }, price) + "</span></div>";
     }
     if (card.frozen && card.frozen_until) {
       html += '<div class="kv"><span class="k">Повторная продажа</span><span class="v">после '
@@ -1097,9 +1181,10 @@
     html += "</div>";
 
     if (!mine && listed) {
-      html += '<button class="primary" id="buy">Купить за ' + esc(priceLabel({ currency: saleCurrency }, price)) + "</button>";
+      html += '<button class="primary" id="buy">Купить за ' + priceLabel({ currency: saleCurrency }, price) + "</button>";
     } else if (!mine && card.free) {
-      html += '<button class="primary" id="claim">Занять за ⭐ '
+      html += '<button class="primary" id="claim">Занять за '
+        + currencyIcon("stars")
         + num(card.system_price_stars || card.claim_price_stars || 0) + "</button>";
     }
     if (mine) {
@@ -1109,7 +1194,7 @@
         html += '<div class="card"><div class="label">После покупки имя можно будет перепродать через сутки.</div></div>';
       } else {
         html += '<div class="card"><div class="label">Цена продажи</div>'
-          + '<select class="field" id="list-currency"><option value="stars">⭐ Stars</option><option value="grams">💎 Gram</option></select>'
+          + currencyField("list-currency", "stars")
           + '<input class="field" id="list-price" inputmode="numeric" placeholder="Сумма">'
           + '<button class="primary" id="list">Выставить на продажу</button>'
           + '<div class="note">Комиссия сервиса: ' + num(card.commission_percent || 5) + "%</div></div>";
@@ -1118,6 +1203,7 @@
 
     openDetail(html);
     bindDetailBack();
+    bindCurrencyField("list-currency");
     if ($("buy")) {
       $("buy").addEventListener("click", function () {
         nameAction("buy", "Куплено и добавлено в ваш профиль", "/buy", {});
@@ -1314,7 +1400,7 @@
         + '<span class="pattern-texture" aria-hidden="true"></span>'
         + '<span class="emoji">' + esc(emoji) + "</span>"
         + '<img alt="" hidden><span class="model-art" aria-hidden="true"></span></span>'
-        + '<span class="price"><span class="grow">' + esc(price) + "</span>"
+        + '<span class="price"><span class="grow">' + price + "</span>"
         + '<span class="state ' + stateClass + '">' + esc(stateText) + "</span></span>"
         + "</button>";
       return inventory
@@ -1411,32 +1497,33 @@
     if (fragmentInventory) {
       if (item.is_listed) {
         html += '<div class="card"><div class="label">Цена лота</div><div class="value big">'
-          + esc(priceLabel(item)) + "</div></div>"
+          + priceLabel(item) + "</div></div>"
           + '<button class="primary" id="unlist-gift">Снять с продажи</button>';
       } else {
         html += '<div class="card"><div class="label">Цена продажи</div>'
-          + '<select class="field" id="sell-currency"><option value="grams">💎 Gram</option><option value="stars">⭐ Stars</option></select>'
+          + currencyField("sell-currency", item.currency)
           + '<input class="field" id="sell-price" inputmode="numeric" placeholder="Сумма"></div>'
           + '<button class="primary" id="sell-gift">Продать</button>';
       }
       html += '<button class="primary" id="withdraw-gift">Вывести</button>';
     } else if (!owned) {
       html += '<div class="card"><div class="label">Цена продажи</div>'
-        + '<div class="value big">' + esc(priceLabel(item)) + "</div></div>"
-        + '<button class="primary" id="buy-gift">Купить за ' + esc(priceLabel(item)) + "</button>";
+        + '<div class="value big">' + priceLabel(item) + "</div></div>"
+        + '<button class="primary" id="buy-gift">Купить за ' + priceLabel(item) + "</button>";
     } else if (item.is_listed) {
       html += '<div class="card"><div class="label">Цена лота</div><div class="value big">'
-        + esc(priceLabel(item)) + "</div></div>"
+        + priceLabel(item) + "</div></div>"
         + '<button class="primary" id="unlist-gift">Снять с продажи</button>';
     } else {
       html += '<div class="card"><div class="label">Цена продажи</div>'
-        + '<select class="field" id="sell-currency"><option value="grams">💎 Gram</option><option value="stars">⭐ Stars</option></select>'
+        + currencyField("sell-currency", item.currency)
         + '<input class="field" id="sell-price" inputmode="numeric" placeholder="Сумма"></div>'
         + '<button class="primary" id="sell-gift">Продать</button>';
     }
 
     openDetail(html);
     bindDetailBack();
+    bindCurrencyField("sell-currency");
     var detailArt = $("view-detail").querySelector(".big-art");
     var detailImg = detailArt.querySelector("img");
     var detailEmoji = detailArt.querySelector(".emoji");
