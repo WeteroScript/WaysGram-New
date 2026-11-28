@@ -12,29 +12,50 @@ JavaScript-мост `WaysGram` (`WaysGram.token()`, `WaysGram.theme()`), поэ�
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
+
+import gift_upgrades
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 PAGE_PATH = STATIC_DIR / "fragment.html"
+#: Подставляются в страницу при отдаче: палитры фонов и штамп сборки страницы.
+PALETTES_MARKER = "/*__BACKDROP_PALETTES__*/{}"
+STAMP_MARKER = "__PAGE_STAMP__"
+PAGE_BUILD = "Fragment · 28.11.2026"
+
 ASSETS = {
     "lottie_light.min.js": "application/javascript",
     "pako_inflate.min.js": "application/javascript",
 }
 
 
+def render_page() -> str:
+    """Страница с уже вшитой таблицей палитр и штампом сборки.
+
+    Таблица попадает в HTML, а не только в `/api/gift-backdrops`: иначе карточка лота
+    успевает покраситься цветами записи (чужой превью-строки) и остаётся маджентовой,
+    пока ответ с палитрами не придёт.
+    """
+    page = PAGE_PATH.read_text(encoding="utf-8")
+    palettes = json.dumps(gift_upgrades.backdrop_palettes(), ensure_ascii=False)
+    page = page.replace(PALETTES_MARKER, palettes, 1)
+    page = page.replace(STAMP_MARKER, PAGE_BUILD, 1)
+    return page
+
+
 def register_routes(router: APIRouter) -> None:
     """Отдаёт страницу mini app. Данные берутся обычными /api-методами."""
 
     @router.get("/fragment", include_in_schema=False)
-    async def fragment_page() -> FileResponse:
+    async def fragment_page() -> HTMLResponse:
         if not PAGE_PATH.is_file():
             raise HTTPException(status_code=404, detail="Страница Fragment не собрана")
-        return FileResponse(
-            PAGE_PATH,
-            media_type="text/html; charset=utf-8",
+        return HTMLResponse(
+            render_page(),
             # Правки вёрстки должны приезжать сразу, без ожидания кэша WebView.
             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
         )
@@ -58,4 +79,9 @@ def register_routes(router: APIRouter) -> None:
 
     @router.get("/fragment/health", include_in_schema=False)
     async def fragment_health() -> dict[str, object]:
-        return {"ok": PAGE_PATH.is_file(), "bytes": PAGE_PATH.stat().st_size if PAGE_PATH.is_file() else 0}
+        return {
+            "ok": PAGE_PATH.is_file(),
+            "bytes": PAGE_PATH.stat().st_size if PAGE_PATH.is_file() else 0,
+            "build": PAGE_BUILD,
+            "backdrops": len(gift_upgrades.backdrop_palettes()),
+        }

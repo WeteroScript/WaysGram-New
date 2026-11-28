@@ -193,3 +193,28 @@ def test_page_paints_a_backdrop_by_its_name_not_by_stored_colours(env) -> None:
     # Палитры грузятся до первой отрисовки, иначе карточка успевает покраситься чужими цветами.
     start = page[page.index("function start() {"):page.index('document.addEventListener("DOMContentLoaded", start)')]
     assert 'loadBackdropPalettes().then(' in start
+
+
+def test_page_carries_the_palette_table_so_the_first_paint_is_correct(env) -> None:
+    """Карточка не должна ждать ответа с палитрами: таблица вшита в саму страницу."""
+    path, app = env
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            page = (await client.get("/fragment")).text
+            assert "window.__WAYSGRAM_BACKDROPS__" in page
+            assert '"black"' in page and "3553080" in page  # #363738 центра «Black»
+            assert "/*__BACKDROP_PALETTES__*/" not in page
+            assert "__PAGE_STAMP__" not in page
+            health = (await client.get("/fragment/health")).json()
+            assert health["backdrops"] > 40
+            assert health["build"]
+
+    run(scenario())
+
+
+def test_page_seeds_palettes_from_the_embedded_table(env) -> None:
+    page = PAGE.read_text(encoding="utf-8")
+    assert "window.__WAYSGRAM_BACKDROPS__" in page
+    seed = page[page.index("var backdropPalettes"):page.index("var artCache")]
+    assert "__WAYSGRAM_BACKDROPS__" in seed

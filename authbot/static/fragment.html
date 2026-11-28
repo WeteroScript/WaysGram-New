@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <title>Fragment</title>
+  <script>window.__WAYSGRAM_BACKDROPS__ = /*__BACKDROP_PALETTES__*/{};</script>
 <style>
   :root {
     --bg: #17212b;
@@ -355,6 +356,7 @@
     <div class="card hint">
       <div class="label">Купленные и переданные подарки хранятся у @fragment. Выставьте подарок на продажу или нажмите «Вывести», чтобы получить его в профиль.</div>
       <div class="link" id="copy-fragment" style="margin-top: 6px;">Скопировать @fragment</div>
+      <div class="hint" id="page-stamp" style="opacity: .45; font-size: 11px;">__PAGE_STAMP__</div>
     </div>
     <div class="grid" id="inventory-grid"></div>
   </section>
@@ -405,8 +407,11 @@
   var openMenu = null;
 
   var COLORS = ["#6e7d63", "#4f7f53", "#7c6bb0", "#b0865a", "#4f7e96", "#a06a88"];
-  /* Официальные палитры фонов по имени трейта; грузятся один раз при старте страницы. */
-  var backdropPalettes = {};
+  /* Официальные палитры фонов по имени трейта. Таблицу вшивает сервер прямо в страницу,
+     поэтому первая же отрисовка красит фон правильно даже без запроса; /api/gift-backdrops
+     лишь обновляет её, если каталог поменялся без перезапуска. */
+  var backdropPalettes = (window.__WAYSGRAM_BACKDROPS__ && typeof window.__WAYSGRAM_BACKDROPS__ === "object")
+    ? window.__WAYSGRAM_BACKDROPS__ : {};
   var artCache = {};
   var modelAssetCache = {};
   var patternTextureCache = {};
