@@ -15,7 +15,9 @@ import androidx.core.app.NotificationManagerCompat;
 
 import com.google.firebase.messaging.RemoteMessage;
 
+import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.WaysGramChats;
 import org.telegram.tgnet.WaysGramPoller;
 import org.telegram.ui.LaunchActivity;
@@ -85,6 +87,13 @@ public final class WaysGramPushNotifications {
         }
 
         long dialogId = dialogId(scope, chatId);
+        if ("1".equals(data.get("discussion_post"))) {
+            int account = accountFor(recipient);
+            if (account < 0) return;
+            MessagesController controller = MessagesController.getInstance(account);
+            if (controller.isDialogMuted(dialogId, 0)) return;
+            silent |= !controller.isDialogNotificationsSoundEnabled(dialogId, 0);
+        }
         String groupKey = groupKey(recipient);
         String chatKey = groupKey + ":" + scope + ":" + chatId + (topicId > 0 ? ":" + topicId : "");
         int notificationId = chatKey.hashCode() & 0x7fffffff;
@@ -254,21 +263,22 @@ public final class WaysGramPushNotifications {
         return CHAT_GROUP_PREFIX + (recipient > 0 ? Long.toString(recipient) : "all");
     }
 
-    private static boolean pollerCovers(long recipient) {
-        if (recipient <= 0) {
-            return false;
+    private static int accountFor(long recipient) {
+        if (recipient <= 0) return -1;
+        for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
+            if (UserConfig.getInstance(account).getClientUserId() == recipient) return account;
         }
+        return -1;
+    }
+
+    private static boolean pollerCovers(long recipient) {
         try {
-            for (int account = 0; account < org.telegram.messenger.UserConfig.MAX_ACCOUNT_COUNT; account++) {
-                if (org.telegram.messenger.UserConfig.getInstance(account).getClientUserId() == recipient
-                        && WaysGramPoller.isRunning(account)) {
-                    return true;
-                }
-            }
+            int account = accountFor(recipient);
+            return account >= 0 && WaysGramPoller.isRunning(account);
         } catch (Throwable ignore) {
             // Сервис мог проснуться без инициализированного ApplicationLoader.
+            return false;
         }
-        return false;
     }
 
     private static boolean looksLikePhone(String value) {

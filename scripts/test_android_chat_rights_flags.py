@@ -80,7 +80,7 @@ class ChatRightsFlags(unittest.TestCase):
         for field, bit in expected.items():
             self.assertIn(f'rights.{field} = (mask & {bit}) != 0;', body, field)
 
-    def test_default_change_info_is_mapped_and_saved_separately(self):
+    def test_members_are_always_restricted_from_editing_group_info(self):
         self.assertIn("bannedRightsFor(int mask, boolean changeInfoRestricted)", self.chats)
         self.assertIn("rights.change_info = changeInfoRestricted;", self.chats)
         for signature in (
@@ -88,7 +88,7 @@ class ChatRightsFlags(unittest.TestCase):
             "public static TLRPC.TL_channel toMegagroup(int account, JSONObject g, long selfId)",
         ):
             body = self.method_body(self.chats, signature)
-            self.assertIn('g.optBoolean("default_change_info_restricted")', body, signature)
+            self.assertRegex(body, r'bannedRightsFor\(g.optInt\("default_send_restrictions"\),\s*true\)')
             self.assertIn("bannedRightsFor(g.optInt(\"default_send_restrictions\")", body, signature)
         setter = self.method_body(
             self.chats,

@@ -110,8 +110,8 @@ class StockChannelGroupButtonChecks(unittest.TestCase):
         self.assertIn("full.flags2 |= TLObject.FLAG_14;", chats)
         self.assertIn("full.stargifts_available = channel.optBoolean(\"stargifts_available\");", chats)
         self.assertIn("full.can_view_stats = canViewStats;", chats)
-        self.assertIn("channel.linked_monoforum_id = linkedMonoforum;", chats)
-        self.assertIn("channel.flags2 |= TLObject.FLAG_18;", chats)
+        self.assertIn('flag(c, "inbox_enabled")', chats)
+        self.assertIn("channel.flags2 |= TLObject.FLAG_16;", chats)
 
 
 if __name__ == "__main__":

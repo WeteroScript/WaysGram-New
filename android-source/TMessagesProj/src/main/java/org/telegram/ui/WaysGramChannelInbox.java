@@ -118,7 +118,10 @@ final class WaysGramChannelInbox {
                 ids.add(id);
                 labels.add((name.isEmpty() ? Long.toString(id) : name) + "\n" + preview.substring(0, Math.min(100, preview.length())));
             }
-            AlertDialog.Builder builder = dialog(fragment, R.string.WaysGramInboxTitle).setNegativeButton(text(R.string.Close), null);
+            AlertDialog.Builder builder = dialog(fragment, R.string.WaysGramInboxTitle)
+                    .setNegativeButton(text(R.string.Close), null)
+                    .setPositiveButton(text(R.string.WaysGramInboxSettings), (d, w) ->
+                            settings(fragment, account, -dialogId(root)));
             if (ids.isEmpty()) builder.setMessage(text(R.string.WaysGramInboxEmpty));
             else builder.setItems(labels.toArray(new CharSequence[0]), (d, which) -> thread(fragment, account, token, root + "/threads/" + ids.get(which), 0, true));
             long older = data.optLong("next_before_id");
@@ -157,7 +160,12 @@ final class WaysGramChannelInbox {
             boolean canSend = data.optBoolean("can_send");
             if (messages.length() == 0) messages.append(text(R.string.WaysGramInboxEmpty));
             if (!canSend) messages.append("\n\n").append(text(R.string.WaysGramInboxDisabled));
-            AlertDialog.Builder builder = dialog(fragment, R.string.WaysGramInboxTitle).setMessage(messages)
+            int threadFee = Math.max(0, data.optInt("fee_stars", 0));
+            AlertDialog.Builder builder = new AlertDialog.Builder(fragment.getParentActivity())
+                    .setTitle(threadFee > 0
+                            ? LocaleController.formatString(R.string.WaysGramInboxTitleFee, threadFee)
+                            : text(R.string.WaysGramInboxTitle))
+                    .setMessage(messages)
                     .setNegativeButton(text(R.string.Close), null);
             String key = pending.getString(slot, null);
             if (key != null) {
@@ -176,6 +184,10 @@ final class WaysGramChannelInbox {
                     builder.setPositiveButton(text(R.string.WaysGramProposalActions), (d, w) ->
                             threadActions(fragment, account, token, path, owner, pending, slot, fee, allowCompose, pendingProposals, data.optBoolean("sponsored_offers_supported")));
                 }
+            } else {
+                // Писать нельзя, заявок нет — остаётся история платежей.
+                builder.setPositiveButton(text(R.string.WaysGramInboxHistory), (d, w) ->
+                        WaysGramPaidHistory.show(fragment, account));
             }
             long older = data.optLong("next_before_id");
             if (older > 0) builder.setNeutralButton(text(R.string.WaysGramCommentsOlder), (d, w) -> thread(fragment, account, token, path, older, owner));
@@ -201,6 +213,9 @@ final class WaysGramChannelInbox {
         if (!active(fragment, account, token)) return;
         ArrayList<CharSequence> labels = new ArrayList<>();
         ArrayList<Runnable> actions = new ArrayList<>();
+        // История платежей доступна и владельцу, и подписчику: в Telegram она лежит рядом с платными сообщениями.
+        labels.add(text(R.string.WaysGramInboxHistory));
+        actions.add(() -> WaysGramPaidHistory.show(fragment, account));
         if (canSend) {
             labels.add(text(R.string.WaysGramInboxWrite));
             actions.add(() -> compose(fragment, account, token, path, owner, pending, slot, fee, false));
@@ -219,7 +234,6 @@ final class WaysGramChannelInbox {
                     + body.substring(0, Math.min(100, body.length())));
             actions.add(() -> reviewProposal(fragment, account, token, path, owner, proposal));
         }
-        if (actions.isEmpty()) return;
         fragment.showDialog(dialog(fragment, R.string.WaysGramProposalActions)
                 .setItems(labels.toArray(new CharSequence[0]), (d, i) -> actions.get(i).run()).create());
     }

@@ -378,3 +378,58 @@ def test_channel_list_exposes_discussion_group(env) -> None:
             assert gid > 0
 
     run(scenario())
+
+
+def test_channel_publication_appears_in_discussion_and_pushes_once(env, monkeypatch) -> None:
+    from test_push_notifications import capture_push, push_device
+
+    path, app = env
+    sent = capture_push(monkeypatch)
+    push_device(path, 102, "s102-session-token", "discussion-group-device")
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            owner, member = headers(101), headers(102)
+            group = await client.post("/api/groups", headers=owner,
+                                      json={"title": "Discussion", "member_ids": [102]})
+            group_id = group.json()["id"]
+            channel = await client.post("/api/channels", headers=owner,
+                                        json={"title": "News", "username": "discussion_news", "comments": False})
+            channel_id = channel.json()["id"]
+            base = f"/api/channels/{channel_id}"
+            linked = await client.put(base + "/discussion-group", headers=owner, json={"group_id": group_id})
+            assert linked.status_code == 200, linked.text
+            card = (await client.get(base, headers=member)).json()
+            assert card["discussion_group_id"] == group_id
+            assert not card["inbox_enabled"]
+            assert (await client.put(base + "/inbox/settings", headers=owner,
+                                     json={"enabled": True, "fee_stars": 0})).status_code == 200
+            channels = (await client.get("/api/channels", headers=member)).json()["channels"]
+            assert next(c for c in channels if c["id"] == channel_id)["inbox_enabled"]
+
+            group_messages = f"/api/groups/{group_id}/messages"
+            seed = await client.post(group_messages, headers=owner, json={"body": "Earlier"})
+            assert seed.status_code == 201, seed.text
+            sent.clear()
+            request_headers = {**owner, "Idempotency-Key": "discussion-publication-retry"}
+            post = await client.post(base + "/messages", headers=request_headers, json={"body": "Publication"})
+            assert post.status_code == 201, post.text
+            publication = post.json()
+            assert publication["discussion_group_id"] == group_id
+            assert publication["comments_count"] == 0
+            retry = await client.post(base + "/messages", headers=request_headers, json={"body": "Publication"})
+            assert retry.json() == publication
+            messages = (await client.get(group_messages, params={"after_id": seed.json()["id"]}, headers=member)).json()
+            root, = messages["messages"]
+            history = (await client.get(group_messages, headers=member)).json()
+            assert sum(item["id"] == root["id"] for item in history["messages"]) == 1
+            assert root["body"] == "Publication"
+            assert root["discussion_post_id"] == publication["id"]
+            assert root["discussion_channel_id"] == channel_id
+            group_push, = [item for item in sent if item["data"]["scope"] == "group"]
+            assert "notification" not in group_push
+            assert group_push["data"]["discussion_post"] == "1"
+            assert group_push["data"]["chat_id"] == str(group_id)
+            assert group_push["data"]["message_id"] == str(root["id"])
+
+    run(scenario())

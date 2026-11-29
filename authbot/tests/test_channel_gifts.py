@@ -152,3 +152,89 @@ def test_conversations_include_the_worn_gift(env) -> None:
             assert isinstance(peer["worn_gift"]["traits"], dict)
 
     run(scenario())
+
+
+def test_channel_gift_upgrade_and_collectible_transfer(env) -> None:
+    import db_split
+
+    path, app = env
+
+    def set_owner_stars(value):
+        with db_split.sqlite_connect(path) as db:
+            db.execute("UPDATE accounts SET stars=? WHERE telegram_id=101", (value,))
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            owner, sender = headers(101), headers(102)
+            await bot_module.set_telegram_gift_values("g1", price=40, supply=5)
+            channel = await client.post("/api/channels", headers=owner,
+                                        json={"title": "Collectibles", "username": "collectible_channel"})
+            base = f"/api/channels/{channel.json()['id']}/gifts"
+            sent = await client.post(base, headers=sender, json={"telegram_gift_id": "g1"})
+            assert sent.status_code == 201, sent.text
+            gift_id = sent.json()["gift"]["id"]
+            upgrade = f"{base}/{gift_id}/upgrade"
+            assert (await client.get(upgrade + "-preview", headers=sender)).status_code == 403
+            assert (await client.post(upgrade, headers=sender)).status_code == 403
+            preview = await client.get(upgrade + "-preview", headers=owner)
+            assert preview.status_code == 200, preview.text
+            assert preview.json()["price_stars"] == 25
+            set_owner_stars(20)
+            assert (await client.post(upgrade, headers=owner)).status_code == 402
+            set_owner_stars(35)
+            key = {**owner, "Idempotency-Key": "channel-gift-upgrade-retry"}
+            rolled = await client.post(upgrade, headers=key)
+            assert rolled.status_code == 200, rolled.text
+            assert rolled.json()["stars_balance"] == 10
+            assert (await client.post(upgrade, headers=key)).json() == rolled.json()
+            assert (await client.post(upgrade, headers=owner)).status_code == 409
+
+            purchase = await client.post("/api/telegram/gifts/g1/purchase", headers=sender, json={})
+            assert purchase.status_code in (200, 201), purchase.text
+            inventory = (await client.get("/api/me/gifts", headers=sender)).json()
+            personal, = inventory["gifts"]
+            serial = personal["serial_number"]
+            transfer = {"serial_number": serial}
+            assert (await client.post(base + "/transfer", headers=sender, json=transfer)).status_code == 409
+            own_upgrade = await client.post(f"/api/gifts/{serial}/upgrade", headers=sender)
+            assert own_upgrade.status_code == 200, own_upgrade.text
+            assert (await client.post(base + "/transfer", headers=owner, json=transfer)).status_code == 404
+            key = {**sender, "Idempotency-Key": "channel-gift-transfer-retry"}
+            moved = await client.post(base + "/transfer", headers=key, json=transfer)
+            assert moved.status_code == 201, moved.text
+            assert (await client.post(base + "/transfer", headers=key, json=transfer)).json() == moved.json()
+            assert (await client.get("/api/me/gifts", headers=sender)).json()["gifts"] == []
+            channel_gifts = (await client.get(base, headers=sender)).json()["gifts"]
+            transferred, upgraded = channel_gifts
+            assert transferred["serial_number"] == serial
+            assert transferred["unique_num"] == own_upgrade.json()["unique_num"]
+            assert transferred["attributes"] == own_upgrade.json()["attributes"]
+            assert upgraded["id"] == gift_id
+            assert upgraded["attributes"] == rolled.json()["attributes"]
+
+    run(scenario())
+
+
+def test_legacy_channel_gifts_migrate_to_the_messenger_database(env):
+    import db_split
+    from messenger_api import init_messenger_storage
+
+    path, app = env
+
+    async def scenario():
+        with db_split.sqlite_connect(path) as db:
+            db.execute("""CREATE TABLE main.channel_gifts (
+                id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL, telegram_gift_id TEXT NOT NULL,
+                gift_name TEXT NOT NULL, sender_telegram_id INTEGER NOT NULL, hide_name INTEGER NOT NULL,
+                message TEXT NOT NULL, price_stars INTEGER NOT NULL, created_at INTEGER NOT NULL
+            )""")
+            db.execute("INSERT INTO main.channel_gifts VALUES(33,1,'g1','Legacy',102,0,'Existing gift',40,10)")
+        await init_messenger_storage(path)
+        await init_messenger_storage(path)
+        with db_split.sqlite_connect(path) as db:
+            assert not db.execute("SELECT 1 FROM main.sqlite_master WHERE name='channel_gifts'").fetchone()
+            row = db.execute("""SELECT id, gift_name, message, price_stars, upgrade_level, attributes_json
+                                FROM messenger.channel_gifts""").fetchone()
+            assert row == (33, "Legacy", "Existing gift", 40, 0, "{}")
+
+    run(scenario())

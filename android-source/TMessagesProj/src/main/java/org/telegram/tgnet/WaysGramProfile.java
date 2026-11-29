@@ -214,12 +214,14 @@ public class WaysGramProfile {
                 org.telegram.messenger.waysgram.WaysGramGiftTraits.name(traits, "model"))) {
             model = org.telegram.messenger.waysgram.WaysGramBundledArtwork.document();
         }
-        TLRPC.Document pattern = org.telegram.messenger.waysgram.WaysGramGiftAttributes.traitDocument(giftId, "pattern", traits, "pattern");
-        // Resolve the pattern by its exact name if the old payload lacks a
-        // distinct document ID. Never let the model become the header pattern.
-        TLRPC.TL_emojiStatusCollectible status = (TLRPC.TL_emojiStatusCollectible) WaysGramMapper.wornGiftStatus(gift);
-        long modelId = model == null ? status.document_id : model.id;
-        if (pattern == null || pattern.id == modelId) {
+        JSONObject modelTrait = org.telegram.messenger.waysgram.WaysGramGiftTraits.entry(traits, "model");
+        JSONObject patternTrait = org.telegram.messenger.waysgram.WaysGramGiftTraits.entry(traits, "pattern");
+        long modelId = model == null ? (modelTrait == null ? 0 : modelTrait.optLong("document_id")) : model.id;
+        long patternId = patternTrait == null ? 0 : patternTrait.optLong("document_id");
+        TLRPC.Document pattern;
+        if (patternId != 0 && patternId != modelId) {
+            pattern = org.telegram.messenger.waysgram.WaysGramGiftAttributes.traitDocument(giftId, "pattern", traits, "pattern");
+        } else {
             pattern = org.telegram.messenger.waysgram.WaysGramGiftAttributes.document(giftId, "pattern",
                     org.telegram.messenger.waysgram.WaysGramGiftTraits.name(traits, "pattern"));
         }

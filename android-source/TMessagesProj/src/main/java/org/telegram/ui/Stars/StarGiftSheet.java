@@ -5266,7 +5266,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             String waysGramSerial = waysGramGiftSerial();
             // WaysGram upgrade: a fixed 25 Stars through the WaysGram backend,
             // never through the native Telegram Stars payment flow.
-            if (myProfile && button != null && !savedStarGift.refunded && savedStarGift.can_upgrade && savedStarGift.gift instanceof TL_stars.TL_starGift) {
+            if (canUpgradeWaysGramGift() && button != null) {
                 button.setFilled(true);
                 SpannableStringBuilder upgradeText = new SpannableStringBuilder("Улучшить за "
                         + org.telegram.messenger.waysgram.WaysGramGiftUpgrade.DEFAULT_PRICE_STARS + " \uFFFC");
@@ -6417,8 +6417,20 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     private boolean waysGramPreviewAnimated;
     private int waysGramPreviewGeneration;
 
+    private String waysGramChannelGiftPath() {
+        if (dialogId >= 0 || savedStarGift == null || savedStarGift.saved_id <= 0) return null;
+        long channelId = org.telegram.tgnet.WaysGramChats.channelServer(-dialogId);
+        return channelId > 0 ? "/api/channels/" + channelId + "/gifts/" + savedStarGift.saved_id : null;
+    }
+
+    private boolean canUpgradeWaysGramGift() {
+        return myProfile && (dialogId > 0 || waysGramChannelGiftPath() != null && isMineWithActions(currentAccount, dialogId))
+                && savedStarGift != null && savedStarGift.can_upgrade && !savedStarGift.refunded
+                && savedStarGift.gift instanceof TL_stars.TL_starGift;
+    }
+
     private boolean waysGramUpgradeActive(String serial) {
-        return !isDismissed() && topView.isAttachedToWindow() && savedStarGift != null && myProfile
+        return !isDismissed() && topView.isAttachedToWindow() && canUpgradeWaysGramGift()
                 && TextUtils.equals(serial, waysGramGiftSerial());
     }
 
@@ -6429,7 +6441,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         final org.telegram.messenger.waysgram.WaysGramGiftCatalogClient client =
                 new org.telegram.messenger.waysgram.WaysGramGiftCatalogClient(
                         org.telegram.messenger.waysgram.WaysGramSessionStore.getInstance(getContext(), currentAccount));
-        client.previewGiftUpgrade(serial, new org.telegram.messenger.waysgram.WaysGramGiftCatalogClient.ActionCallback() {
+        client.previewGiftUpgrade(serial, waysGramChannelGiftPath(), new org.telegram.messenger.waysgram.WaysGramGiftCatalogClient.ActionCallback() {
             @Override public void onComplete(JSONObject preview) {
                 client.close();
                 AndroidUtilities.runOnUIThread(() -> {
@@ -6594,8 +6606,9 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         checkbox.setChecked(pending && org.telegram.messenger.waysgram.WaysGramGiftUpgrade.pendingKeepOriginal(getContext(), currentAccount, serial), false);
         checkboxLayout.setEnabled(!pending);
         checkboxTextView.setText(pending ? "Повторить с прежним выбором происхождения" : "Сохранить отправителя и сообщение в карточке, видимой другим");
-        checkboxLayout.setVisibility(View.VISIBLE);
-        checkboxSeparator.setVisibility(View.VISIBLE);
+        boolean channelGift = waysGramChannelGiftPath() != null;
+        checkboxLayout.setVisibility(channelGift ? View.GONE : View.VISIBLE);
+        checkboxSeparator.setVisibility(channelGift ? View.GONE : View.VISIBLE);
         underButtonContainer.setVisibility(View.GONE);
         updateUnderButtonContainer();
         button.setFilled(true);
@@ -6608,7 +6621,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                     .setTitle("Подтвердить улучшение")
                     .setMessage(retrying
                             ? "Повторяем ранее подтверждённый запрос. Повторного списания за этот подарок не будет."
-                            : "Будет списано " + price + " внутренних звёзд WaysGram. "
+                            : "С вашего баланса будет списано " + price + " внутренних звёзд WaysGram. "
                                     + "Это не операция Telegram или TON. Характеристики выбираются случайно.")
                     .setNegativeButton(getString(R.string.Cancel), null)
                     .setPositiveButton("Подтвердить", (dialog, which) -> doWaysGramUpgrade(serial))
@@ -6682,10 +6695,15 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         if (!waysGramUpgradeActive(serial) || button.isLoading()) return;
         ++waysGramPreviewGeneration;
         button.setLoading(true);
-        boolean keep = checkbox.isChecked();
-        org.telegram.messenger.waysgram.WaysGramGiftUpgrade.upgrade(getContext(), currentAccount, serial, keep,
+        final String channelGiftPath = waysGramChannelGiftPath();
+        boolean keep = channelGiftPath == null && checkbox.isChecked();
+        org.telegram.messenger.waysgram.WaysGramGiftUpgrade.upgrade(getContext(), currentAccount, serial, keep, channelGiftPath,
                 new org.telegram.messenger.waysgram.WaysGramGiftUpgrade.ResultCallback() {
                     @Override public void onSuccess(JSONObject result) {
+                        if (channelGiftPath != null) {
+                            StarsController.getInstance(currentAccount).invalidateBalance();
+                            StarsController.getInstance(currentAccount).invalidateProfileGifts(dialogId);
+                        }
                         if (!waysGramUpgradeActive(serial)) return;
                         finishWaysGramUpgrade(serial, result, WAYSGRAM_REVEAL_ATTEMPTS);
                     }
@@ -7550,7 +7568,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     private boolean canTransferWaysGramGift() {
-        return myProfile && walletCollectible == null && isWaysGramGift() && savedStarGift != null
+        return dialogId > 0 && myProfile && walletCollectible == null && isWaysGramGift() && savedStarGift != null
                 && !savedStarGift.refunded && savedStarGift.gift instanceof TL_stars.TL_starGiftUnique
                 && !(roller != null && roller.isRolling());
     }
@@ -7559,7 +7577,8 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     public void openWaysGramTransferTo(long recipient, Runnable onSuccess) {
         final String serial = waysGramGiftSerial();
         final long ownerId = UserConfig.getInstance(currentAccount).getClientUserId();
-        if (!canTransferWaysGramGift() || serial == null || recipient <= 0 || recipient == ownerId
+        if (!canTransferWaysGramGift() || serial == null || recipient == 0 || recipient == ownerId
+                || recipient < 0 && org.telegram.tgnet.WaysGramChats.channelServer(-recipient) <= 0
                 || waysGramTransferInFlight || waysGramPinInFlight || waysGramWearInFlight) {
             return;
         }
@@ -7577,7 +7596,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                         .setPositiveButton(getString(R.string.OK), null).show();
                 return;
             }
-            if (pendingRecipient <= 0 || created <= 0 || System.currentTimeMillis() - created >= 6L * 24 * 60 * 60 * 1000) {
+            if (pendingRecipient == 0 || created <= 0 || System.currentTimeMillis() - created >= 6L * 24 * 60 * 60 * 1000) {
                 new AlertDialog.Builder(getContext(), resourcesProvider)
                         .setTitle("Проверьте передачу")
                         .setMessage("Ответ на предыдущую передачу не получен. Проверьте инвентарь и переписку; автоматический повтор по старому ключу больше недоступен.")
@@ -7601,7 +7620,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         if (!TextUtils.isEmpty(pendingKey)) {
             long recipient = pending.getLong(prefix + "recipient", 0);
             long created = pending.getLong(prefix + "created", 0);
-            if (recipient <= 0 || created <= 0 || System.currentTimeMillis() - created >= 6L * 24 * 60 * 60 * 1000) {
+            if (recipient == 0 || created <= 0 || System.currentTimeMillis() - created >= 6L * 24 * 60 * 60 * 1000) {
                 new AlertDialog.Builder(getContext(), resourcesProvider)
                         .setTitle("Проверьте передачу")
                         .setMessage("Ответ на предыдущую передачу не получен. Проверьте инвентарь и переписку; автоматический повтор по старому ключу больше недоступен.")
@@ -7641,7 +7660,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         new AlertDialog.Builder(getContext(), resourcesProvider)
                 .setTitle(retry ? "Повторить передачу?" : "Передать подарок?")
                 .setMessage((retry ? "Ответ на предыдущий запрос не получен. Повторить безопасно тому же получателю: "
-                        : "Подарок перейдёт пользователю ") + name + ".\nСерийный номер: " + serial
+                        : recipient < 0 ? "Подарок перейдёт каналу " : "Подарок перейдёт пользователю ") + name + ".\nСерийный номер: " + serial
                         + "\nЭто внутренняя передача WaysGram, не транзакция в блокчейне.")
                 .setNegativeButton(getString(R.string.Cancel), null)
                 .setPositiveButton(retry ? "Повторить" : "Передать", (dialog, which) -> {
@@ -7664,15 +7683,22 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                         try {
                             JSONObject body = new JSONObject();
                             body.put("serial_number", serial);
-                            body.put("recipient_id", recipient);
-                            JSONObject result = org.telegram.tgnet.WaysGramApi.postIdempotent(currentAccount, "/api/messages/gift", body, key);
-                            if (!"sent".equals(result.optString("status")) || result.optLong("recipient_id") != recipient
-                                    || !serial.equals(result.optString("gift_serial_number"))) {
+                            long channelId = recipient < 0 ? org.telegram.tgnet.WaysGramChats.channelServer(-recipient) : 0;
+                            if (channelId == 0) body.put("recipient_id", recipient);
+                            String path = channelId > 0 ? "/api/channels/" + channelId + "/gifts/transfer" : "/api/messages/gift";
+                            JSONObject result = org.telegram.tgnet.WaysGramApi.postIdempotent(currentAccount, path, body, key);
+                            boolean transferred = channelId > 0
+                                    ? "transferred".equals(result.optString("status")) && result.optLong("channel_id") == channelId
+                                            && serial.equals(result.optString("serial_number"))
+                                    : "sent".equals(result.optString("status")) && result.optLong("recipient_id") == recipient
+                                            && serial.equals(result.optString("gift_serial_number"));
+                            if (!transferred) {
                                 throw new org.telegram.tgnet.WaysGramApi.ApiException(502, "Некорректный ответ сервера");
                             }
                             pending.edit().remove(prefix + "key").remove(prefix + "recipient").remove(prefix + "created").commit();
                             AndroidUtilities.runOnUIThread(() -> {
                                 waysGramTransferInFlight = false;
+                                if (channelId > 0) StarsController.getInstance(currentAccount).invalidateProfileGifts(recipient);
                                 org.telegram.messenger.waysgram.WaysGramGiftUpgrade.notifyDataChanged();
                                 android.widget.Toast.makeText(getContext(), "Подарок передан", android.widget.Toast.LENGTH_LONG).show();
                                 if (onSuccess != null) {

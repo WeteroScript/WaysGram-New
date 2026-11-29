@@ -323,11 +323,15 @@ public class WaysGramMapper {
         }
         long resolved = 0;
         try {
-            JSONObject relaxed = new JSONObject(traits.toString());
-            // Строгий режим запрещает поиск по имени: черта без document_id осталась бы пустой.
-            relaxed.remove("strict_artwork");
-            TLRPC.TL_document document = org.telegram.messenger.waysgram.WaysGramGiftAttributes.traitDocument(
-                    giftId, kind, relaxed, kind);
+            TLRPC.TL_document document;
+            if ("pattern".equals(kind)) {
+                document = org.telegram.messenger.waysgram.WaysGramGiftAttributes.document(
+                        giftId, kind, org.telegram.messenger.waysgram.WaysGramGiftTraits.name(traits, kind));
+            } else {
+                JSONObject relaxed = new JSONObject(traits.toString());
+                relaxed.remove("strict_artwork");
+                document = org.telegram.messenger.waysgram.WaysGramGiftAttributes.traitDocument(giftId, kind, relaxed, kind);
+            }
             if (document != null) {
                 resolved = document.id;
             }

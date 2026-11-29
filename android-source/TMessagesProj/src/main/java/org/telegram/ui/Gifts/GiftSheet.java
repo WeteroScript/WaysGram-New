@@ -899,7 +899,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
 
     private void openWaysGramTransfer(TL_stars.SavedStarGift gift) {
         final long ownerId = UserConfig.getInstance(currentAccount).getClientUserId();
-        if (gift == null || self || dialogId <= 0 || dialogId == ownerId) {
+        if (gift == null || self || dialogId == ownerId || !isWaysGramGiftRecipient()) {
             return;
         }
         StarGiftSheet sheet = new StarGiftSheet(getContext(), currentAccount, ownerId, resourcesProvider) {
@@ -916,8 +916,12 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
         });
     }
 
+    private boolean isWaysGramGiftRecipient() {
+        return dialogId > 0 || dialogId < 0 && org.telegram.tgnet.WaysGramChats.channelServer(-dialogId) > 0;
+    }
+
     private void loadWaysGramMyGifts() {
-        if (!org.telegram.tgnet.WaysGramTransport.ENABLED || dialogId <= 0 || self || waysGramMyGiftsRequestStarted) {
+        if (!org.telegram.tgnet.WaysGramTransport.ENABLED || !isWaysGramGiftRecipient() || self || waysGramMyGiftsRequestStarted) {
             return;
         }
         final WaysGramSessionStore sessionStore = WaysGramSessionStore.getInstance(
@@ -1231,7 +1235,7 @@ public class GiftSheet extends BottomSheetWithRecyclerListView implements Notifi
             final ArrayList<TL_stars.StarGift> finalGifts;
             if (selectedTab == TAB_MY_GIFTS) {
                 finalGifts = new ArrayList<>();
-                if (myGifts != null && (userSettings == null || !userSettings.disallow_unique_stargifts)) {
+                if (dialogId >= 0 && myGifts != null && (userSettings == null || !userSettings.disallow_unique_stargifts)) {
                     for (TL_stars.SavedStarGift savedStarGift : myGifts.gifts) {
                         if (savedStarGift.gift instanceof TL_stars.TL_starGiftUnique) {
                             finalGifts.add(savedStarGift.gift);

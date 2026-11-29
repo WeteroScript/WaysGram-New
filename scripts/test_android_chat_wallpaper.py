@@ -138,7 +138,7 @@ class ChatWallpaper(unittest.TestCase):
 
     def test_chat_wallpaper_is_shared_for_chat_admins_and_notified_to_members(self):
         self.assertIn('for telegram_id in (uid, 0):', self.server)
-        self.assertIn('can_share = await group_can_change_info(db, chat_id, membership)', self.server)
+        self.assertIn('can_share = group_has_right(membership, 1)', self.server)
         self.assertIn('can_share = await channel_has_right(db, chat_id, uid, 64)', self.server)
         self.assertIn('target_uid = 0 if shared else uid', self.server)
         self.assertIn('record_event(db, scope, 0, "chat_changed", uid, chat_id=chat_id)', self.server)

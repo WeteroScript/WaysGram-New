@@ -2240,7 +2240,9 @@ def test_channel_discussion_comments_use_group_permissions_and_moderation(env):
             assert again.json()['id'] == first.json()['id']
             comments = (await client.get(url, headers=owner)).json()['comments']
             assert [row['body'] for row in comments] == ['Comment']
-            assert [row['id'] for row in (await client.get(group_api + '/messages', headers=owner)).json()['messages']] == [first.json()['id']]
+            discussion = (await client.get(url.removesuffix('/comments') + '/discussion', headers=owner)).json()
+            history = (await client.get(group_api + '/messages', headers=owner)).json()['messages']
+            assert {row['id'] for row in history} == {first.json()['id'], discussion['root_message_id']}
             second_post = await client.post(base + '/messages', headers=owner, json={'body': 'Different post'})
             second_url = base + f"/messages/{second_post.json()['id']}/comments"
             assert (await client.post(second_url, headers=member, json={'body': 'Cross-thread reply', 'reply_to_id': first.json()['id']})).status_code == 404
@@ -2868,7 +2870,7 @@ def test_channel_reactions_settings_are_saved_and_returned(env) -> None:
     run(scenario())
 
 
-def test_group_default_change_info_is_persisted_and_applied(env):
+def test_group_change_info_requires_explicit_admin_right(env):
     _, app = env
 
     async def scenario():
@@ -2881,10 +2883,10 @@ def test_group_default_change_info_is_persisted_and_applied(env):
             base = f'/api/groups/{group_id}'
 
             initial = (await client.get(base, headers=member)).json()
-            assert initial['default_change_info_restricted'] is False
-            assert initial['can_set_location'] is True
+            assert initial['default_change_info_restricted'] is True
+            assert initial['can_set_location'] is False
             assert (await client.put(base, headers=member,
-                                     json={'title': 'Members can change info'})).status_code == 200
+                                     json={'title': 'Members cannot change info'})).status_code == 403
 
             restricted = await client.put(
                 base + '/send-permissions', headers=owner,
@@ -2904,13 +2906,18 @@ def test_group_default_change_info_is_persisted_and_applied(env):
                 base + '/send-permissions', headers=owner,
                 json={'default_send_restrictions': 0, 'change_info_restricted': False},
             )
-            assert restored.status_code == 200 and restored.json()['change_info_restricted'] is False
+            assert restored.status_code == 200 and restored.json()['change_info_restricted'] is True
             assert (await client.put(base, headers=member,
-                                     json={'title': 'Members can edit again'})).status_code == 200
+                                     json={'title': 'Still denied'})).status_code == 403
             assert (await client.put(
                 base + '/send-permissions', headers=owner,
                 json={'default_send_restrictions': 0, 'change_info_restricted': 'false'},
             )).status_code == 400
+            admin = await client.post(base + '/admins', headers=owner,
+                                      json={'telegram_id': 102, 'rights': 1})
+            assert admin.status_code == 201, admin.text
+            assert (await client.put(base, headers=member,
+                                     json={'title': 'Admin can edit'})).status_code == 200
 
     run(scenario())
 

@@ -419,7 +419,9 @@ public class ChatUsersActivity extends BaseFragment implements NotificationCente
                 pinMessagesRow = rowCount++;
                 editTagRow = rowCount++;
             }
-            changeInfoRow = rowCount++;
+            if (!org.telegram.tgnet.WaysGramTransport.ENABLED) {
+                changeInfoRow = rowCount++;
+            }
             if (isCommunity) {
                 manageLinkedPeersRow = rowCount++;
             } else if (isForum) {

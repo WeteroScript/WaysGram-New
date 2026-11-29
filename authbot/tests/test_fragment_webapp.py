@@ -389,16 +389,16 @@ def test_grids_do_not_play_the_model_animation(env) -> None:
     run(scenario())
 
 
-def test_pattern_texture_is_smaller_than_before(env) -> None:
-    """Узор — фактура: 34 px на карточке лота и 24 px в сетке, реже и не крупнее прежних 42 px."""
+def test_pattern_repeats_with_padding_without_growing_the_symbol(env) -> None:
     path, app = env
 
     async def scenario() -> None:
         async with await client_for(app) as client:
             body = (await client.get("/fragment")).text
-            assert "var tileSize = eager ? 34 : 24;" in body
+            assert "var tileSize = eager ? 51 : 36;" in body
+            assert "tile.width = tile.height = 144;" in body
+            assert "drawImage(image, 24, 24, 96, 96)" in body
             assert 'maskSize = size + " " + size' in body
-            assert '"42px 42px"' not in body
 
     run(scenario())
 

@@ -198,11 +198,11 @@ public class WaysGramChats {
         chat.title = g.optString("title", "");
         chat.photo = WaysGramMapper.chatPhoto(g.optString("avatar_media_id", ""));
         chat.default_banned_rights = bannedRightsFor(g.optInt("default_send_restrictions"),
-                g.optBoolean("default_change_info_restricted"));
+                true);
         chat.participants_count = Math.max(1, g.optInt("member_count", 1));
         chat.date = g.optInt("joined_at", g.optInt("created_at", (int) (System.currentTimeMillis() / 1000)));
         chat.version = 1;
-        chat.creator = g.optLong("owner_telegram_id") == selfId;
+        chat.creator = selfId > 0 && g.optLong("owner_telegram_id") == selfId;
         String role = g.optString("my_role", g.optString("role", ""));
         int groupMask = g.optInt("admin_rights", 0);
         if (chat.creator || ("admin".equals(role) && groupMask > 0)) {
@@ -325,7 +325,7 @@ public class WaysGramChats {
         applyChannelFlags(channel, c);
         channel.date = (int) (System.currentTimeMillis() / 1000);
         channel.broadcast = true;
-        channel.creator = c.optLong("owner_telegram_id") == selfId;
+        channel.creator = selfId > 0 && c.optLong("owner_telegram_id") == selfId;
         if (!channel.creator && (c.optBoolean("is_admin", false) || c.optInt("is_admin", 0) == 1)) {
             // Права берём ровно те, что прислал сервер: раньше при отсутствии поля клиент выдавал
             // маску 15 (публикация, редактирование, удаление, закрепление) и админ без права
@@ -441,12 +441,12 @@ public class WaysGramChats {
         chat.title = g.optString("title", "");
         chat.photo = WaysGramMapper.chatPhoto(g.optString("avatar_media_id", ""));
         chat.default_banned_rights = bannedRightsFor(g.optInt("default_send_restrictions"),
-                g.optBoolean("default_change_info_restricted"));
+                true);
         chat.participants_count = Math.max(1, g.optInt("member_count", 1));
         chat.date = g.optInt("joined_at", g.optInt("created_at", (int) (System.currentTimeMillis() / 1000)));
         chat.megagroup = true;
         chat.flags |= TLObject.FLAG_8;
-        chat.creator = g.optLong("owner_telegram_id") == selfId;
+        chat.creator = selfId > 0 && g.optLong("owner_telegram_id") == selfId;
         String username = WaysGramMapper.text(g, "username");
         if (!username.isEmpty()) {
             chat.username = username;
@@ -604,7 +604,7 @@ public class WaysGramChats {
                     continue;
                 }
                 long serverId = c.optLong("id");
-                boolean mine = c.optLong("owner_telegram_id") == selfId;
+                boolean mine = selfId > 0 && c.optLong("owner_telegram_id") == selfId;
                 if (!mine && !listedChannelMember(c, joined)) {
                     continue;
                 }
@@ -957,21 +957,11 @@ public class WaysGramChats {
             channel.join_request = true;
             channel.flags |= TLObject.FLAG_29;
         }
-        // The backend calls the linked discussion group discussion_group_id; older snapshots
-        // used linked_monoforum_id. Both mean the same "Comments" button in a channel.
-        long linkedMonoforum = c.optLong("linked_monoforum_id", c.optLong("discussion_group_id", 0));
-        if (linkedMonoforum != 0) {
-            channel.linked_monoforum_id = linkedMonoforum;
-            channel.flags2 |= TLObject.FLAG_18;
-            // Linked group is exactly when Telegram draws the "Leave a comment" bar under a
-            // post: ChatActivity checks has_link && !megagroup, and the cell checks that the
-            // message replies point at the same chat.
+        if (c.optLong("discussion_group_id", 0) > 0) {
             channel.has_link = true;
             channel.flags |= TLObject.FLAG_20;
-            channel.broadcast_messages_allowed = true;
-            channel.flags2 |= TLObject.FLAG_16;
         }
-        if (flag(c, "broadcast_messages_allowed")) {
+        if (flag(c, "inbox_enabled")) {
             channel.broadcast_messages_allowed = true;
             channel.flags2 |= TLObject.FLAG_16;
         }

@@ -157,7 +157,9 @@ class ReportFixes(unittest.TestCase):
     def test_worn_gift_pattern_is_resolved_by_name(self):
         mapper = self.source("java/org/telegram/tgnet/WaysGramMapper.java")
         self.assertIn("private static long resolveWornDocument(", mapper)
-        self.assertIn('relaxed.remove("strict_artwork");', mapper)
+        self.assertIn('if ("pattern".equals(kind))', mapper)
+        self.assertIn('WaysGramGiftAttributes.document(', mapper)
+        self.assertIn('WaysGramGiftTraits.name(traits, kind));', mapper)
         self.assertIn("status.pattern_document_id = resolveWornDocument(gift, traits, \"pattern\", pattern);", mapper)
         self.assertIn("WaysGramBundledArtwork.install();", mapper)
 

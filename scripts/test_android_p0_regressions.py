@@ -38,7 +38,7 @@ class P0RegressionChecks(unittest.TestCase):
         self.assertIn("public static synchronized TLRPC.Chat cachedChat(int account, long tgId)", chats)
         self.assertNotIn("public static synchronized TLRPC.Chat cachedChat(long tgId)", chats)
         self.assertIn("public static TLRPC.TL_channel toChannel(int account,", chats)
-        self.assertIn('channel.creator = c.optLong("owner_telegram_id") == selfId;', chats)
+        self.assertIn('channel.creator = selfId > 0 && c.optLong("owner_telegram_id") == selfId;', chats)
         self.assertIn("public static void requireChannelPostRight(int account, long channelTgId)", chats)
         self.assertIn("requireChannelPostRight(account, tg);", chats)
         messages = self.source("tgnet/WaysGramMessages.java")
@@ -119,13 +119,13 @@ class P0RegressionChecks(unittest.TestCase):
 
     def test_linked_discussion_group_enables_stock_comments_button(self):
         chats = self.source("tgnet/WaysGramChats.java")
-        self.assertIn('c.optLong("linked_monoforum_id", c.optLong("discussion_group_id", 0))', chats)
-        self.assertIn("channel.linked_monoforum_id = linkedMonoforum;", chats)
-        self.assertIn("channel.flags2 |= TLObject.FLAG_18;", chats)
-        self.assertIn('flag(c, "broadcast_messages_allowed")', chats)
+        self.assertIn('c.optLong("discussion_group_id", 0) > 0', chats)
+        self.assertIn("channel.has_link = true;", chats)
+        self.assertNotIn("channel.linked_monoforum_id =", chats)
+        self.assertIn('flag(c, "inbox_enabled")', chats)
         chat = self.source("ui/ChatActivity.java")
-        self.assertEqual(chat.count("showSuggestButton = currentChat.linked_monoforum_id != 0;"), 2)
-        self.assertNotIn("showSuggestButton = currentChat.broadcast_messages_allowed &&", chat)
+        self.assertIn("WaysGramChannelInbox.open(ChatActivity.this", chat)
+        self.assertIn("messageCell.linkedChatId = message.messageOwner.replies.channel_id;", chat)
         self.assertIn(
             "bottomChannelButtonsLayout.showButton(ChatActivityChannelButtonsLayout.BUTTON_DIRECT, showSuggestButton",
             chat,

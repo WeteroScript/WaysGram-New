@@ -2061,6 +2061,21 @@ async def init_messenger_storage(database_path: Path) -> None:
             if "venue_json" not in columns:
                 await db.execute(f"ALTER TABLE {db_split.SCHEMA}.{table_name} ADD COLUMN venue_json TEXT NOT NULL DEFAULT ''")
 
+        cur = await db.execute(f"PRAGMA {db_split.SCHEMA}.table_info(channel_gifts)")
+        channel_gift_columns = {row[1] for row in await cur.fetchall()}
+        for column, definition in (
+            ("serial_number", "TEXT"),
+            ("upgrade_level", "INTEGER NOT NULL DEFAULT 0"),
+            ("attributes_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("gift_emoji", "TEXT NOT NULL DEFAULT ''"),
+            ("purchase_asset", "TEXT NOT NULL DEFAULT 'stars'"),
+            ("purchase_price", "INTEGER"),
+        ):
+            if column not in channel_gift_columns:
+                await db.execute(f"ALTER TABLE {db_split.SCHEMA}.channel_gifts ADD COLUMN {column} {definition}")
+        await db.execute(f"""CREATE UNIQUE INDEX IF NOT EXISTS {db_split.SCHEMA}.idx_channel_gift_serial
+                           ON channel_gifts(serial_number) WHERE serial_number IS NOT NULL""")
+
         cur = await db.execute(f"PRAGMA {db_split.SCHEMA}.table_info(user_gifts)")
         user_gift_columns = {str(row[1]) for row in await cur.fetchall()}
         if "upgrade_level" not in user_gift_columns:
@@ -3721,6 +3736,7 @@ def build_messenger_router(
             return True
         quiet = data.get("silent") == "1"
         topic_push = data.get("scope") == "group_topic"
+        discussion_push = data.get("discussion_post") == "1"
         credentials = None
         if not quiet:
             credentials = _firebase_service_account()
@@ -3783,9 +3799,8 @@ def build_messenger_router(
                     "notification": {"channel_id": "waysgram_messages"},
                 },
             }
-            if quiet or topic_push:
-                # Data-only pushes are displayed by a compatible client on its
-                # quiet channel. Older clients receive no push rather than sound.
+            if quiet or topic_push or discussion_push:
+                # Data-only delivery lets the client apply local group notification settings.
                 notification_message = {"data": notification_data, "android": {"priority": "NORMAL" if quiet else "HIGH"}}
             delivered = True
             async with httpx.AsyncClient(timeout=httpx.Timeout(8.0)) as client:
@@ -5597,6 +5612,8 @@ def build_messenger_router(
                           COALESCE(ch.paid_messages_stars,0) AS paid_messages_stars,
                           (SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=ch.id) AS discussion_group_id,
                           (SELECT COUNT(*) FROM active_channel_members m WHERE m.channel_id=ch.id) AS member_count,
+                          COALESCE((SELECT i.enabled FROM channel_inbox_settings i
+                                    WHERE i.channel_id=ch.id),0) AS inbox_enabled,
                           owner.username AS owner_username
                    FROM channels ch LEFT JOIN accounts owner
                      ON owner.telegram_id=ch.owner_telegram_id
@@ -5608,20 +5625,22 @@ def build_messenger_router(
             raise HTTPException(status_code=404, detail="Канал не найден")
         return dict(row)
 
-    async def can_view_channel(channel_id: int, telegram_id: int) -> bool:
-        async with aiosqlite.connect(db_path()) as db:
-            cur = await db.execute(
-                """SELECT 1 FROM channels ch
-                   WHERE ch.id=? AND NOT EXISTS(SELECT 1 FROM channel_bans cb WHERE cb.channel_id=ch.id AND cb.telegram_id=? AND (cb.until_date=0 OR cb.until_date>CAST(strftime('%s','now') AS INTEGER))) AND (
-                       ch.is_public=1 OR ch.owner_telegram_id=?
-                       OR EXISTS(SELECT 1 FROM channel_admins ca
-                                 WHERE ca.channel_id=ch.id AND ca.telegram_id=?)
-                       OR EXISTS(SELECT 1 FROM active_channel_members cm
-                                 WHERE cm.channel_id=ch.id AND cm.telegram_id=?)
-                   )""",
-                (channel_id, telegram_id, telegram_id, telegram_id, telegram_id),
-            )
-            return await cur.fetchone() is not None
+    async def can_view_channel(channel_id: int, telegram_id: int, db: Any = None) -> bool:
+        if db is None:
+            async with aiosqlite.connect(db_path()) as connection:
+                return await can_view_channel(channel_id, telegram_id, connection)
+        cur = await db.execute(
+            """SELECT 1 FROM channels ch
+               WHERE ch.id=? AND NOT EXISTS(SELECT 1 FROM channel_bans cb WHERE cb.channel_id=ch.id AND cb.telegram_id=? AND (cb.until_date=0 OR cb.until_date>CAST(strftime('%s','now') AS INTEGER))) AND (
+                   ch.is_public=1 OR ch.owner_telegram_id=?
+                   OR EXISTS(SELECT 1 FROM channel_admins ca
+                             WHERE ca.channel_id=ch.id AND ca.telegram_id=?)
+                   OR EXISTS(SELECT 1 FROM active_channel_members cm
+                             WHERE cm.channel_id=ch.id AND cm.telegram_id=?)
+               )""",
+            (channel_id, telegram_id, telegram_id, telegram_id, telegram_id),
+        )
+        return await cur.fetchone() is not None
 
     async def require_channel_not_banned(db: Any, channel_id: int, uid: int) -> None:
         cur = await db.execute("SELECT 1 FROM channel_bans WHERE channel_id=? AND telegram_id=? AND (until_date=0 OR until_date>CAST(strftime('%s','now') AS INTEGER))", (channel_id, uid))
@@ -5652,19 +5671,6 @@ def build_messenger_router(
     # Group rights: change info, invite/review, remove members, pin, delete others' messages, slow mode.
     def group_has_right(member: dict[str, Any], bit: int) -> bool:
         return member["role"] == "owner" or (member["role"] == "admin" and bool(member["admin_rights"] & bit))
-
-    async def group_can_change_info(db: Any, group_id: int, member: dict[str, Any]) -> bool:
-        """Admin change-info rights and the default member ban are independent flags."""
-        if group_has_right(member, 1):
-            return True
-        if member["role"] != "member":
-            return False
-        cur = await db.execute(
-            "SELECT COALESCE(default_change_info_restricted,0) FROM chat_groups WHERE id=?",
-            (group_id,),
-        )
-        row = await cur.fetchone()
-        return row is not None and not bool(row[0])
 
     # Bits of chat_groups.default_send_restrictions. Mirrors WaysGramChats.bannedRightsFor
     # and sendRestrictionMask on the client. Although the column kept its original name,
@@ -10233,6 +10239,67 @@ def build_messenger_router(
         if not _gift_supports_upgrade(gift_id, metadata):
             raise HTTPException(status_code=409, detail="Для этого подарка нет улучшения в Telegram")
 
+    async def roll_gift_upgrade(db: Any, gift: Any, serial: str, attributes: dict, now: int):
+        new_level = 1
+        attributes.update({
+            "upgrade_level": new_level,
+            "last_upgraded_at": now,
+            "upgrade_source": "waysgram_internal",
+        })
+        gift_key, gift_pool = _collectible_trait_pool(
+            gift["telegram_gift_id"], gift["gift_name"]
+        )
+        # This is the only draw for this gift; its collectible traits remain stable.
+        previous_traits = gift_upgrades.traits_of(attributes)
+        attribute_rows = await _gift_attribute_rows(
+            db, str(gift["telegram_gift_id"] or "")
+        )
+        attributes["collectible_traits"] = gift_upgrades.roll_traits(
+            gift_pool,
+            now,
+            previous_traits if gift_upgrades.is_current_traits(previous_traits) else None,
+            live=attribute_rows or None,
+            gift_id=str(gift["telegram_gift_id"] or ""),
+        )
+        traits = gift_upgrades.traits_of(attributes) or {}
+        # New rolls never guess artwork by an unrelated row's chance or position.
+        # Older gifts retain the legacy compatibility mapping.
+        traits["strict_artwork"] = True
+        # A static-pool roll may gain artwork only from an unambiguous exact name.
+        # Live rolls already carry the document ID of the selected row.
+        attribute_documents = {
+            kind: rows
+            for kind, rows in attribute_rows.items()
+            if kind in ("model", "pattern") and any(int(row["document_id"] or 0) for row in rows)
+        }
+        _enrich_traits_documents(
+            traits, gift_pool, attribute_documents, gift_id=str(gift["telegram_gift_id"] or "")
+        )
+        # The reels of the reveal must name the same set the roll came from.
+        reveal_base = gift_upgrades.effective_reveal_pool(gift_pool, attribute_rows)
+        unique_num = await _assign_unique_number(
+            db,
+            serial,
+            gift_key or str(gift["telegram_gift_id"] or gift["gift_name"]),
+            now,
+        )
+        roll_pool = gift_upgrades.reveal_pool(
+            reveal_base, traits, _reveal_pool_documents(reveal_base, attribute_documents),
+            gift_id=str(gift["telegram_gift_id"] or ""),
+        )
+        return traits, unique_num, roll_pool
+
+    async def gift_upgrade_candidates(db: Any, gift: Any, serial: str) -> dict[str, Any]:
+        gift_id = str(gift["telegram_gift_id"] or "")
+        await require_gift_upgrade_support(db, gift_id)
+        _, base = _collectible_trait_pool(gift_id, gift["gift_name"])
+        rows = await _gift_attribute_rows(db, gift_id)
+        pool = gift_upgrades.effective_reveal_pool(base, rows)
+        return {"serial_number": serial, "telegram_gift_id": gift_id,
+                "price_stars": UPGRADE_PRICE_STARS,
+                "candidates": gift_upgrades.reveal_pool(
+                    pool, {}, _reveal_pool_documents(pool, rows), gift_id=gift_id)}
+
     @router.get("/api/gifts/{serial_number}/upgrade-preview")
     async def preview_gift_upgrade(
         serial_number: str,
@@ -10266,17 +10333,8 @@ def build_messenger_router(
                 )
                 if await cur.fetchone():
                     raise HTTPException(status_code=409, detail=detail)
-            gift_id = str(gift["telegram_gift_id"] or "")
-            await require_gift_upgrade_support(db, gift_id)
-            _, base = _collectible_trait_pool(gift_id, gift["gift_name"])
-            rows = await _gift_attribute_rows(db, gift_id)
-            pool = gift_upgrades.effective_reveal_pool(base, rows)
-            result = {"serial_number": serial, "telegram_gift_id": gift_id,
-                      "price_stars": UPGRADE_PRICE_STARS,
-                      "candidates": gift_upgrades.reveal_pool(
-                          pool, {}, _reveal_pool_documents(pool, rows), gift_id=gift_id)}
-        if gift_id:
-            schedule_attribute_sync(gift_id)
+            result = await gift_upgrade_candidates(db, gift, serial)
+        schedule_attribute_sync(result["telegram_gift_id"])
         return result
 
     @router.post("/api/gifts/{serial_number}/upgrade")
@@ -10412,48 +10470,7 @@ def build_messenger_router(
                         "date": int(origin["created_at"] or now),
                         "message": "" if text == "Подарок WaysGram" else text,
                     }
-            attributes.update({
-                "upgrade_level": new_level,
-                "last_upgraded_at": now,
-                "upgrade_source": "waysgram_internal",
-            })
-            gift_key, gift_pool = _collectible_trait_pool(
-                gift["telegram_gift_id"], gift["gift_name"]
-            )
-            # This is the only draw for this gift; its collectible traits remain stable.
-            previous_traits = gift_upgrades.traits_of(attributes)
-            attribute_rows = await _gift_attribute_rows(
-                db, str(gift["telegram_gift_id"] or "")
-            )
-            attributes["collectible_traits"] = gift_upgrades.roll_traits(
-                gift_pool,
-                now,
-                previous_traits if gift_upgrades.is_current_traits(previous_traits) else None,
-                live=attribute_rows or None,
-                gift_id=str(gift["telegram_gift_id"] or ""),
-            )
-            traits = gift_upgrades.traits_of(attributes) or {}
-            # New rolls never guess artwork by an unrelated row's chance or position.
-            # Older gifts retain the legacy compatibility mapping.
-            traits["strict_artwork"] = True
-            # A static-pool roll may gain artwork only from an unambiguous exact name.
-            # Live rolls already carry the document ID of the selected row.
-            attribute_documents = {
-                kind: rows
-                for kind, rows in attribute_rows.items()
-                if kind in ("model", "pattern") and any(int(row["document_id"] or 0) for row in rows)
-            }
-            _enrich_traits_documents(
-                traits, gift_pool, attribute_documents, gift_id=str(gift["telegram_gift_id"] or "")
-            )
-            # The reels of the reveal must name the same set the roll came from.
-            reveal_base = gift_upgrades.effective_reveal_pool(gift_pool, attribute_rows)
-            unique_num = await _assign_unique_number(
-                db,
-                serial,
-                gift_key or str(gift["telegram_gift_id"] or gift["gift_name"]),
-                now,
-            )
+            traits, unique_num, roll_pool = await roll_gift_upgrade(db, gift, serial, attributes, now)
             await db.execute(
                 "UPDATE accounts SET stars=?,updated_at=? WHERE telegram_id=?",
                 (new_balance, now, uid),
@@ -10519,12 +10536,7 @@ def build_messenger_router(
                 "traits": traits,
                 # Candidate names and colours the client scrolls through while the
                 # upgrade animation runs; its last frame is the rolled result.
-                "roll_pool": gift_upgrades.reveal_pool(
-                    reveal_base,
-                    traits,
-                    _reveal_pool_documents(reveal_base, attribute_documents),
-                    gift_id=str(gift["telegram_gift_id"] or ""),
-                ),
+                "roll_pool": roll_pool,
             }
             await idempotency_store(db, uid, scope, descriptor, result, now)
             await db.commit()
@@ -10681,6 +10693,8 @@ def build_messenger_router(
                 """SELECT ch.id,
                           CASE WHEN ch.is_public=1 THEN ch.username ELSE '' END AS username,
                           ch.title,ch.owner_telegram_id,ch.is_public,ch.created_at,ch.avatar_media_id,
+                          COALESCE((SELECT i.enabled FROM channel_inbox_settings i
+                                    WHERE i.channel_id=ch.id),0) AS inbox_enabled,
                           owner.username AS owner_username,
                           (ch.owner_telegram_id=? OR EXISTS(
                               SELECT 1 FROM channel_admins ca
@@ -11112,39 +11126,182 @@ def build_messenger_router(
             or (int(channel.get("admin_rights") or 0) & 1) == 1
         return channel
 
+    def channel_gift_serial(row: Any) -> str:
+        return row["serial_number"] or f"WGC-{row['id']}"
+
+    def saved_gift_attributes(raw: str) -> dict:
+        try:
+            value = json.loads(raw or "{}")
+        except (ValueError, TypeError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
     @router.get("/api/channels/{channel_id}/gifts")
     async def channel_gifts(
-        channel_id: int,
-        authorization: str | None = Header(default=None),
+        channel_id: int, authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        """Подарки, полученные каналом (профиль канала, раздел «Подарки»)."""
-        user = await current_user(authorization)
-        await require_channel_access(channel_id, int(user["telegram_id"]))
+        uid = int((await current_user(authorization))["telegram_id"])
+        await require_channel_access(channel_id, uid)
+        gifts = []
         async with aiosqlite.connect(db_path()) as db:
             db.row_factory = aiosqlite.Row
             cur = await db.execute(
-                """SELECT g.id,g.telegram_gift_id,g.gift_name,g.sender_telegram_id,g.hide_name,
-                          g.message,g.price_stars,g.created_at,a.display_name AS sender_name
-                   FROM channel_gifts g LEFT JOIN accounts a ON a.telegram_id=g.sender_telegram_id
+                """SELECT g.*,a.display_name AS sender_name,c.owner_telegram_id,
+                          n.unique_num
+                   FROM channel_gifts g JOIN channels c ON c.id=g.channel_id
+                   LEFT JOIN accounts a ON a.telegram_id=g.sender_telegram_id
+                   LEFT JOIN gift_unique_numbers n ON n.serial_number=g.serial_number
                    WHERE g.channel_id=? ORDER BY g.id DESC LIMIT 100""",
                 (channel_id,),
             )
-            rows = await cur.fetchall()
-        gifts = []
-        for row in rows:
-            hidden = bool(int(row["hide_name"] or 0))
-            gifts.append({
-                "id": int(row["id"]),
-                "telegram_gift_id": str(row["telegram_gift_id"]),
-                "gift_name": str(row["gift_name"] or ""),
-                "sender_id": 0 if hidden else int(row["sender_telegram_id"]),
-                "sender_name": "" if hidden else str(row["sender_name"] or ""),
-                "message": str(row["message"] or ""),
-                "price_stars": int(row["price_stars"] or 0),
-                "created_at": int(row["created_at"]),
-                "hide_name": hidden,
-            })
+            supported = {}
+            for row in await cur.fetchall():
+                hidden = bool(row["hide_name"])
+                gift_id = str(row["telegram_gift_id"])
+                attributes = saved_gift_attributes(row["attributes_json"])
+                can_upgrade = False
+                if row["owner_telegram_id"] == uid and not row["upgrade_level"] and not _has_collectible_traits(attributes):
+                    if gift_id not in supported:
+                        supported[gift_id] = _gift_supports_upgrade(gift_id, await _telegram_gift_metadata(db, gift_id))
+                    can_upgrade = supported[gift_id]
+                gifts.append({
+                    "id": row["id"], "channel_id": channel_id, "telegram_gift_id": gift_id,
+                    "gift_name": row["gift_name"], "gift_emoji": row["gift_emoji"],
+                    "sender_id": 0 if hidden else row["sender_telegram_id"],
+                    "sender_name": "" if hidden else str(row["sender_name"] or ""),
+                    "message": row["message"], "gift_message": row["message"],
+                    "price_stars": row["price_stars"], "created_at": row["created_at"],
+                    "acquired_at": row["created_at"], "hide_name": hidden,
+                    "purchase_asset": row["purchase_asset"],
+                    "purchase_price": row["price_stars"] if row["purchase_price"] is None else row["purchase_price"],
+                    "serial_number": channel_gift_serial(row), "upgrade_level": row["upgrade_level"],
+                    "attributes": attributes, "can_upgrade": can_upgrade, "unique_num": row["unique_num"],
+                })
         return {"channel_id": channel_id, "count": len(gifts), "gifts": gifts}
+
+    async def owned_channel_gift(db: Any, channel_id: int, gift_row_id: int, uid: int):
+        cur = await db.execute("SELECT owner_telegram_id FROM channels WHERE id=?", (channel_id,))
+        owner = await cur.fetchone()
+        if owner is None:
+            raise HTTPException(404, "Канал не найден")
+        if owner[0] != uid:
+            raise HTTPException(403, "Улучшить подарок может только владелец канала")
+        cur = await db.execute("SELECT * FROM channel_gifts WHERE channel_id=? AND id=?", (channel_id, gift_row_id))
+        gift = await cur.fetchone()
+        if gift is None:
+            raise HTTPException(404, "Подарок канала не найден")
+        return gift
+
+    @router.get("/api/channels/{channel_id}/gifts/{gift_row_id}/upgrade-preview")
+    async def preview_channel_gift_upgrade(
+        channel_id: int, gift_row_id: int, authorization: str | None = Header(default=None),
+    ):
+        uid = int((await current_user(authorization))["telegram_id"])
+        async with aiosqlite.connect(db_path()) as db:
+            db.row_factory = aiosqlite.Row
+            gift = await owned_channel_gift(db, channel_id, gift_row_id, uid)
+            if gift["upgrade_level"] or _has_collectible_traits(saved_gift_attributes(gift["attributes_json"])):
+                raise HTTPException(409, "Подарок уже улучшен")
+            result = await gift_upgrade_candidates(db, gift, channel_gift_serial(gift))
+        schedule_attribute_sync(result["telegram_gift_id"])
+        return result
+
+    @router.post("/api/channels/{channel_id}/gifts/{gift_row_id}/upgrade")
+    async def upgrade_channel_gift(
+        channel_id: int, gift_row_id: int, authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        uid = int((await current_user(authorization))["telegram_id"])
+        now = int(time.time())
+        scope = f"/api/channels/{channel_id}/gifts/{gift_row_id}/upgrade"
+        descriptor = idempotency_descriptor(scope, {}, idempotency_key)
+        price = UPGRADE_PRICE_STARS
+        async with aiosqlite.connect(db_path()) as db:
+            db.row_factory = aiosqlite.Row
+            await db.execute("BEGIN IMMEDIATE")
+            gift = await owned_channel_gift(db, channel_id, gift_row_id, uid)
+            previous = await idempotency_lookup(db, uid, scope, descriptor, now)
+            if previous is not None:
+                return previous
+            serial = channel_gift_serial(gift)
+            attributes = saved_gift_attributes(gift["attributes_json"])
+            if gift["upgrade_level"] or _has_collectible_traits(attributes):
+                raise HTTPException(409, "Подарок уже улучшен")
+            await require_gift_upgrade_support(db, gift["telegram_gift_id"])
+            cur = await db.execute("""UPDATE accounts SET stars=stars-?,updated_at=?
+                                     WHERE telegram_id=? AND stars>=? AND is_banned=0 RETURNING stars""",
+                                   (price, now, uid, price))
+            balance = await cur.fetchone()
+            await cur.close()
+            if balance is None:
+                raise HTTPException(402, "Недостаточно Stars")
+            traits, unique_num, roll_pool = await roll_gift_upgrade(db, gift, serial, attributes, now)
+            await db.execute("""UPDATE channel_gifts SET serial_number=?,upgrade_level=1,attributes_json=?
+                              WHERE channel_id=? AND id=?""",
+                             (serial, json.dumps(attributes, ensure_ascii=False), channel_id, gift_row_id))
+            await db.execute("""INSERT INTO economy_transactions
+                (telegram_id,asset,amount,balance_after,reason,admin_id,created_at)
+                VALUES(?,'stars',?,?,?,NULL,?)""",
+                (uid, -price, balance[0], f"channel_gift_upgrade:{channel_id}:{gift_row_id}", now))
+            result = {"status": "upgraded", "id": gift_row_id, "channel_id": channel_id, "serial_number": serial,
+                      "telegram_gift_id": gift["telegram_gift_id"], "gift_name": gift["gift_name"],
+                      "gift_emoji": gift["gift_emoji"], "upgrade_level": 1, "unique_num": unique_num,
+                      "price_stars": price, "stars_balance": balance[0],
+                      "purchase_price": gift["price_stars"] if gift["purchase_price"] is None else gift["purchase_price"],
+                      "attributes": attributes, "traits": traits, "roll_pool": roll_pool}
+            await record_event(db, "channel", 0, "chat_changed", uid, chat_id=channel_id)
+            await idempotency_store(db, uid, scope, descriptor, result, now)
+            await db.commit()
+        return result
+
+    @router.post("/api/channels/{channel_id}/gifts/transfer", status_code=201)
+    async def transfer_gift_to_channel(
+        channel_id: int, payload: dict[str, Any], authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ):
+        uid = int((await current_user(authorization))["telegram_id"])
+        serial = str(payload.get("serial_number") or "").strip().upper()
+        if not GIFT_SERIAL_RE.fullmatch(serial):
+            raise HTTPException(400, "Некорректный серийный номер подарка")
+        now = int(time.time())
+        scope = f"/api/channels/{channel_id}/gifts/transfer"
+        descriptor = idempotency_descriptor(scope, {"serial_number": serial}, idempotency_key)
+        async with aiosqlite.connect(db_path()) as db:
+            db.row_factory = aiosqlite.Row
+            await db.execute("BEGIN IMMEDIATE")
+            if not await can_view_channel(channel_id, uid, db):
+                raise HTTPException(403, "Нет доступа к каналу")
+            previous = await idempotency_lookup(db, uid, scope, descriptor, now)
+            if previous is not None:
+                return previous
+            cur = await db.execute(
+                "SELECT * FROM user_gifts WHERE serial_number=? AND owner_telegram_id=?", (serial, uid),
+            )
+            gift = await cur.fetchone()
+            if gift is None:
+                raise HTTPException(404, "Подарок не найден в вашем инвентаре")
+            attributes = saved_gift_attributes(gift["attributes_json"])
+            if attributes.get("refunded") or not (gift["upgrade_level"] or _has_collectible_traits(attributes)):
+                raise HTTPException(409, "Передать каналу можно только доступный коллекционный подарок")
+            for table in ("gift_market_listings", "gift_collectible_auctions"):
+                cur = await db.execute(f"SELECT 1 FROM {table} WHERE serial_number=? AND status='active'", (serial,))
+                if await cur.fetchone():
+                    raise HTTPException(409, "Подарок уже выставлен на продажу или аукцион")
+            cur = await db.execute(
+                """INSERT INTO channel_gifts
+                   (channel_id,telegram_gift_id,gift_name,sender_telegram_id,created_at,serial_number,
+                    upgrade_level,attributes_json,gift_emoji,purchase_asset,purchase_price)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (channel_id, gift["telegram_gift_id"], gift["gift_name"], uid, now, serial,
+                 gift["upgrade_level"], gift["attributes_json"], gift["gift_emoji"],
+                 gift["purchase_asset"], gift["purchase_price"]),
+            )
+            result = {"status": "transferred", "id": cur.lastrowid, "channel_id": channel_id, "serial_number": serial}
+            await db.execute("DELETE FROM user_gifts WHERE id=?", (gift["id"],))
+            await record_event(db, "channel", 0, "chat_changed", uid, chat_id=channel_id)
+            await idempotency_store(db, uid, scope, descriptor, result, now)
+            await db.commit()
+        return result
 
     @router.post("/api/channels/{channel_id}/gifts", status_code=201)
     async def send_channel_gift(
@@ -11454,6 +11611,7 @@ def build_messenger_router(
                 await db.execute("""INSERT INTO channel_inbox_settings VALUES(?,?,?)
                     ON CONFLICT(channel_id) DO UPDATE SET enabled=excluded.enabled,fee_stars=excluded.fee_stars""",
                     (channel_id, int(enabled), fee))
+                await record_event(db, "channel", 0, "chat_changed", uid, chat_id=channel_id)
                 await db.commit()
                 return {"enabled": enabled, "fee_stars": fee}
             cur = await db.execute("SELECT enabled,fee_stars FROM channel_inbox_settings WHERE channel_id=?", (channel_id,))
@@ -11701,6 +11859,7 @@ def build_messenger_router(
         await db.execute("UPDATE channel_inbox_messages SET proposal_state='published',published_post_id=?,reward_stars=?,scheduled_at=NULL,scheduled_by=NULL WHERE id=?",
                          (post_id, reward, proposal_id))
         await record_event(db, "channel", post_id, "new_message", owner, chat_id=channel_id)
+        await publish_discussion_root(db, channel_id, post_id, owner)
         return post_id
 
     @router.post("/api/channels/{channel_id}/inbox/proposals/{proposal_id}/{action}")
@@ -11764,6 +11923,8 @@ def build_messenger_router(
         if recipients:
             await deliver_push_notifications(recipients, sender_push_title(user, "Новая публикация"),
                                              ("Реклама / Sponsored: " + body) if sponsor else body, {"scope": "channel", "chat_id": str(channel_id), "message_id": str(post_id), "silent": "0"})
+        if post_id:
+            await notify_discussion_group(channel_id, post_id, uid)
         return {"id": proposal_id, "proposal_state": target, "published_post_id": post_id,
                 "scheduled_at": scheduled_at, "reward_stars": reward}
 
@@ -11783,7 +11944,7 @@ def build_messenger_router(
                         raise HTTPException(403, "POST_PROPOSAL_OWNER_UNAVAILABLE")
                     post = await publish_inbox_proposal(db, channel, owner, proposal, reader, body, reward, now)
                     cur = await db.execute("SELECT telegram_id FROM active_channel_members WHERE channel_id=? AND telegram_id<>?", (channel, owner))
-                    notifications.append(([int(row[0]) for row in await cur.fetchall()], title, body, channel, post))
+                    notifications.append(([int(row[0]) for row in await cur.fetchall()], title, body, channel, post, owner))
                 except HTTPException as exc:
                     await db.execute("ROLLBACK TO scheduled_proposal")
                     if exc.status_code != 429:
@@ -11791,7 +11952,8 @@ def build_messenger_router(
                 finally:
                     await db.execute("RELEASE scheduled_proposal")
             await db.commit()
-        for recipients, title, body, channel, post in notifications:
+        for recipients, title, body, channel, post, owner in notifications:
+            await notify_discussion_group(channel, post, owner)
             if recipients:
                 await deliver_push_notifications(recipients, title, body,
                     {"scope": "channel", "chat_id": str(channel), "message_id": str(post), "silent": "0"})
@@ -13011,7 +13173,7 @@ def build_messenger_router(
             await db.execute("BEGIN IMMEDIATE")
             if scope == "group":
                 membership = await require_group_member(db, chat_id, uid)
-                can_share = await group_can_change_info(db, chat_id, membership)
+                can_share = group_has_right(membership, 1)
             else:
                 await require_channel_not_banned(db, chat_id, uid)
                 cur = await db.execute("SELECT 1 FROM channels WHERE id=?", (chat_id,))
@@ -13047,7 +13209,7 @@ def build_messenger_router(
             await db.execute("BEGIN IMMEDIATE")
             if scope == "group":
                 membership = await require_group_member(db, chat_id, uid)
-                can_share = await group_can_change_info(db, chat_id, membership)
+                can_share = group_has_right(membership, 1)
             else:
                 await require_channel_not_banned(db, chat_id, uid)
                 cur = await db.execute("SELECT 1 FROM channels WHERE id=?", (chat_id,))
@@ -13506,7 +13668,7 @@ def build_messenger_router(
                                   (SELECT mime_type FROM media_assets WHERE id=channel_messages.media_id) AS media_type,
                                   (SELECT original_name FROM media_assets WHERE id=channel_messages.media_id) AS media_name,
                                   (SELECT media_kind FROM media_assets WHERE id=channel_messages.media_id) AS media_kind,
-                                  (SELECT media_metadata FROM media_assets WHERE id=channel_messages.media_id) AS media_metadata, (SELECT COUNT(*) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id) AS comments_count, (SELECT MAX(p.group_message_id) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id) AS last_comment_id, (SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=channel_messages.channel_id) AS discussion_group_id
+                                  (SELECT media_metadata FROM media_assets WHERE id=channel_messages.media_id) AS media_metadata, (SELECT COUNT(*) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id AND p.group_id=(SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=p.channel_id)) AS comments_count, (SELECT MAX(p.group_message_id) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id AND p.group_id=(SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=p.channel_id)) AS last_comment_id, (SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=channel_messages.channel_id) AS discussion_group_id
                            FROM channel_messages WHERE channel_id=? AND topic_id IS NULL AND id>?
                            ORDER BY id ASC LIMIT ?""",
                         (channel_id, after_id, limit),
@@ -13535,7 +13697,7 @@ def build_messenger_router(
                                   (SELECT mime_type FROM media_assets WHERE id=channel_messages.media_id) AS media_type,
                                   (SELECT original_name FROM media_assets WHERE id=channel_messages.media_id) AS media_name,
                                   (SELECT media_kind FROM media_assets WHERE id=channel_messages.media_id) AS media_kind,
-                                  (SELECT media_metadata FROM media_assets WHERE id=channel_messages.media_id) AS media_metadata, (SELECT COUNT(*) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id) AS comments_count, (SELECT MAX(p.group_message_id) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id) AS last_comment_id, (SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=channel_messages.channel_id) AS discussion_group_id
+                                  (SELECT media_metadata FROM media_assets WHERE id=channel_messages.media_id) AS media_metadata, (SELECT COUNT(*) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id AND p.group_id=(SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=p.channel_id)) AS comments_count, (SELECT MAX(p.group_message_id) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id AND p.group_id=(SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=p.channel_id)) AS last_comment_id, (SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=channel_messages.channel_id) AS discussion_group_id
                            FROM channel_messages WHERE channel_id=? AND """ + topic_sql + """ AND (?=0 OR id<?)""" + id_filter + " ORDER BY id DESC LIMIT ?",
                         (channel_id, before_id, before_id) + tuple(selected_ids or ()) + (selected_limit,),
                     )
@@ -13666,7 +13828,7 @@ def build_messenger_router(
                             (SELECT mime_type FROM media_assets WHERE id=channel_messages.media_id) AS media_type,
                             (SELECT original_name FROM media_assets WHERE id=channel_messages.media_id) AS media_name,
                             (SELECT media_kind FROM media_assets WHERE id=channel_messages.media_id) AS media_kind,
-                            (SELECT media_metadata FROM media_assets WHERE id=channel_messages.media_id) AS media_metadata, (SELECT COUNT(*) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id) AS comments_count, (SELECT MAX(p.group_message_id) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id) AS last_comment_id, (SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=channel_messages.channel_id) AS discussion_group_id
+                            (SELECT media_metadata FROM media_assets WHERE id=channel_messages.media_id) AS media_metadata, (SELECT COUNT(*) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id AND p.group_id=(SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=p.channel_id)) AS comments_count, (SELECT MAX(p.group_message_id) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id AND p.group_id=(SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=p.channel_id)) AS last_comment_id, (SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=channel_messages.channel_id) AS discussion_group_id
                      FROM channel_messages
                      WHERE body LIKE ? COLLATE NOCASE
                        AND channel_id IN (SELECT id FROM channels c WHERE c.is_public=1
@@ -13707,7 +13869,7 @@ def build_messenger_router(
                                   (SELECT mime_type FROM media_assets WHERE id=channel_messages.media_id) AS media_type,
                           (SELECT original_name FROM media_assets WHERE id=channel_messages.media_id) AS media_name,
                                   (SELECT media_kind FROM media_assets WHERE id=channel_messages.media_id) AS media_kind,
-                                  (SELECT media_metadata FROM media_assets WHERE id=channel_messages.media_id) AS media_metadata, (SELECT COUNT(*) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id) AS comments_count, (SELECT MAX(p.group_message_id) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id) AS last_comment_id, (SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=channel_messages.channel_id) AS discussion_group_id
+                                  (SELECT media_metadata FROM media_assets WHERE id=channel_messages.media_id) AS media_metadata, (SELECT COUNT(*) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id AND p.group_id=(SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=p.channel_id)) AS comments_count, (SELECT MAX(p.group_message_id) FROM channel_post_comments p WHERE p.channel_id=channel_messages.channel_id AND p.post_id=channel_messages.id AND p.group_id=(SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=p.channel_id)) AS last_comment_id, (SELECT d.group_id FROM channel_discussion_groups d WHERE d.channel_id=channel_messages.channel_id) AS discussion_group_id
                    FROM channel_messages
                    WHERE channel_id=? AND body LIKE ? COLLATE NOCASE
                    ORDER BY id DESC LIMIT 100""",
@@ -13827,7 +13989,8 @@ def build_messenger_router(
             await record_event(
                 db, "channel", message_id, "new_message", uid, chat_id=channel_id,
             )
-            result = {"id": message_id, "status": "published", "channel_id": channel_id, "author_id": uid, "body": body, "media_id": media_id, "reply_to_id": reply_to_id, **media_fields, "created_at": now}
+            discussion = await publish_discussion_root(db, channel_id, message_id, uid)
+            result = {**discussion, "id": message_id, "status": "published", "channel_id": channel_id, "author_id": uid, "body": body, "media_id": media_id, "reply_to_id": reply_to_id, **media_fields, "created_at": now}
             if location_payload:
                 result["location"] = location_payload
             if contact_payload:
@@ -13852,6 +14015,7 @@ def build_messenger_router(
             body,
             {"scope": "channel", "chat_id": str(channel_id), "message_id": str(message_id), "silent": "1" if silent else "0"},
         )
+        await notify_discussion_group(channel_id, message_id, uid)
         return result
 
     @router.post("/api/channels/{channel_id}/messages/album/files/quote/v1", status_code=201)
@@ -13973,7 +14137,9 @@ def build_messenger_router(
                     await db.execute("UPDATE channel_messages SET entities_json=? WHERE id=?",
                                      (_message_entities_json(caption_entities[index]), message_id))
                 await record_event(db, "channel", message_id, "new_message", uid, chat_id=channel_id)
+                discussion = await publish_discussion_root(db, channel_id, message_id, uid)
                 created_messages.append({
+                    **discussion,
                     "id": message_id,
                     "channel_id": channel_id,
                     "author_id": uid,
@@ -14020,6 +14186,7 @@ def build_messenger_router(
                 "silent": "1" if silent else "0",
             },
         )
+        await notify_discussion_group(channel_id, created_messages[0]["id"], uid)
         return result
 
     @router.post("/api/channels/{channel_id}/admins", status_code=201)
@@ -16578,6 +16745,7 @@ def build_messenger_router(
                     result_item.update(group_id=target_peer, sender_id=uid)
                 else:
                     result_item.update(channel_id=target_peer, author_id=uid)
+                    result_item.update(await publish_discussion_root(db, target_peer, mid, uid))
                 if not drop_author:
                     result_item.update(forwarded_from_display_name=item["forward_name"], forwarded_from_date=item["forward_date"])
                     if link_author and await privacy_allows(db, int(link_author), uid, "forwards"):
@@ -16601,6 +16769,10 @@ def build_messenger_router(
             await deliver_push_notifications(notifications, sender_push_title(user),
                 "Переслано сообщений: " + str(len(created)),
                 {"scope": target_scope, "chat_id": str(target_peer), "message_id": str(created[-1]["id"]), "silent": "1" if silent else "0"})
+        if target_scope == "channel":
+            for item in result["messages"]:
+                if not item.get("media_album_index"):
+                    await notify_discussion_group(target_peer, item["id"], uid)
         return result
 
     @router.post("/api/messages/{message_id}/forward", status_code=201)
@@ -19145,7 +19317,7 @@ def build_messenger_router(
                 int(item.get("default_send_restrictions") or 0),
                 int(item.pop("send_restrictions_version", 0) or 0),
             )
-            item["default_change_info_restricted"] = bool(item["default_change_info_restricted"])
+            item["default_change_info_restricted"] = True
             item["send_paid_messages_stars"] = int(item.get("paid_messages_stars") or 0)
             item["labels"] = await entity_labels("group", int(item["id"]))
             groups.append(item)
@@ -19253,7 +19425,7 @@ def build_messenger_router(
                 (group_id,),
             )
             group = await cur.fetchone()
-            can_change_info = await group_can_change_info(db, group_id, membership)
+            can_change_info = group_has_right(membership, 1)
             restricted_roster = bool(group["members_hidden"]) and membership["role"] == "member"
             cur = await db.execute(
                 """SELECT gm.telegram_id,gm.role,gm.joined_at,a.username,a.display_name,a.avatar_media_id,
@@ -19297,7 +19469,7 @@ def build_messenger_router(
             int(result.pop("send_restrictions_version", 0) or 0),
         )
         result["members_hidden"] = bool(result["members_hidden"])
-        result["default_change_info_restricted"] = bool(result["default_change_info_restricted"])
+        result["default_change_info_restricted"] = True
         result["send_paid_messages_stars"] = int(result.get("paid_messages_stars") or 0)
         result["paid_messages_available"] = group_has_right(membership, 1)
         result["anti_spam_enabled"] = bool(result["anti_spam_enabled"])
@@ -19353,7 +19525,7 @@ def build_messenger_router(
         async with aiosqlite.connect(db_path()) as db:
             await db.execute("BEGIN IMMEDIATE")
             membership = await require_group_member(db, group_id, uid)
-            if not await group_can_change_info(db, group_id, membership):
+            if not group_has_right(membership, 1):
                 raise HTTPException(403, "GROUP_CHANGE_INFO_REQUIRED")
             table = f"{db_split.SCHEMA}.chat_groups"
             if clear:
@@ -19808,10 +19980,12 @@ def build_messenger_router(
             )
             message_id = int(cur.lastrowid)
             await record_event(db, "channel", message_id, "new_message", uid, chat_id=channel_id)
-            result = {"id": message_id, "status": "published", "channel_id": channel_id, "author_id": uid,
+            discussion = await publish_discussion_root(db, channel_id, message_id, uid)
+            result = {**discussion, "id": message_id, "status": "published", "channel_id": channel_id, "author_id": uid,
                       "topic_id": topic_id, "body": body, "media_id": media_id, **media_fields, "created_at": now}
             await idempotency_store(db, uid, scope, descriptor, result, now)
             await db.commit()
+        await notify_discussion_group(channel_id, message_id, uid)
         return result
 
     @router.get("/api/groups/{group_id}/analytics")
@@ -19860,7 +20034,7 @@ def build_messenger_router(
             async with aiosqlite.connect(db_path()) as db:
                 await db.execute("BEGIN IMMEDIATE")
                 membership = await require_group_member(db, group_id, uid)
-                if not await group_can_change_info(db, group_id, membership):
+                if not group_has_right(membership, 1):
                     raise HTTPException(403, "Изменять информацию группы запрещено")
                 cur = await db.execute(
                     "SELECT username,owner_telegram_id FROM chat_groups WHERE id=?", (group_id,)
@@ -19983,7 +20157,7 @@ def build_messenger_router(
         async with aiosqlite.connect(db_path()) as db:
             await db.execute("BEGIN IMMEDIATE")
             membership = await require_group_member(db, group_id, uid)
-            if not await group_can_change_info(db, group_id, membership):
+            if not group_has_right(membership, 1):
                 raise HTTPException(403, "Изменять информацию группы запрещено")
             if media_id:
                 await require_owned_image(db, media_id, uid)
@@ -19998,7 +20172,7 @@ def build_messenger_router(
         async with aiosqlite.connect(db_path()) as db:
             await db.execute("BEGIN IMMEDIATE")
             membership = await require_group_member(db, group_id, uid)
-            if not await group_can_change_info(db, group_id, membership):
+            if not group_has_right(membership, 1):
                 raise HTTPException(403, "Изменять информацию группы запрещено")
             await db.execute("UPDATE chat_groups SET avatar_media_id='' WHERE id=?", (group_id,))
             await record_event(db, "group", 0, "chat_changed", uid, chat_id=group_id)
@@ -20022,17 +20196,15 @@ def build_messenger_router(
             if not group_has_right(membership, 1):
                 raise HTTPException(403, "GROUP_CHANGE_INFO_REQUIRED")
             await db.execute("""UPDATE chat_groups SET default_send_restrictions=?,send_restrictions_version=1,
-                                default_change_info_restricted=COALESCE(?,default_change_info_restricted),
+                                default_change_info_restricted=1,
                                 anti_spam_enabled=COALESCE(?,anti_spam_enabled) WHERE id=?""",
-                             (mask,
-                              int(payload["change_info_restricted"]) if "change_info_restricted" in payload else None,
-                              payload.get("anti_spam_enabled"), group_id))
+                             (mask, payload.get("anti_spam_enabled"), group_id))
             await record_event(db, "group", 0, "chat_changed", uid, chat_id=group_id)
-            cur = await db.execute("SELECT anti_spam_enabled,default_change_info_restricted FROM chat_groups WHERE id=?", (group_id,))
-            enabled, change_info_restricted = await cur.fetchone()
+            cur = await db.execute("SELECT anti_spam_enabled FROM chat_groups WHERE id=?", (group_id,))
+            enabled = (await cur.fetchone())[0]
             await db.commit()
         return {"default_send_restrictions": mask, "anti_spam_enabled": bool(enabled),
-                "change_info_restricted": bool(change_info_restricted)}
+                "change_info_restricted": True}
 
     @router.put("/api/groups/{group_id}/paid-messages")
     async def set_group_paid_messages(group_id: int, payload: dict[str, Any],
@@ -20989,18 +21161,11 @@ def build_messenger_router(
                                   group_messages.paid_message_stars AS paid_message_stars,
                                   (SELECT d.channel_id FROM channel_post_discussions d WHERE d.group_id=group_messages.group_id AND d.root_message_id=group_messages.id) AS discussion_channel_id,
                                   (SELECT d.post_id FROM channel_post_discussions d WHERE d.group_id=group_messages.group_id AND d.root_message_id=group_messages.id) AS discussion_post_id
-                           FROM group_messages WHERE group_id=? AND topic_id IS NULL AND id>? AND id>? AND NOT EXISTS (SELECT 1 FROM channel_post_discussions d WHERE d.group_id=group_messages.group_id AND d.root_message_id=group_messages.id) ORDER BY id ASC LIMIT ?""",
+                           FROM group_messages WHERE group_id=? AND topic_id IS NULL AND id>? AND id>? ORDER BY id ASC LIMIT ?""",
                         (group_id, after_id, history_floor, limit),
                     )
                 else:
                     id_filter = "" if selected_ids is None else " AND id IN (" + ",".join("?" for _ in selected_ids) + ")"
-                    # Normal history hides linked discussion roots because the channel
-                    # feed renders them separately. Explicit message-id fetches must be
-                    # able to resolve the root itself for thread navigation.
-                    discussion_filter = "" if selected_ids is not None else (
-                        " AND NOT EXISTS (SELECT 1 FROM channel_post_discussions d "
-                        "WHERE d.group_id=group_messages.group_id AND d.root_message_id=group_messages.id)"
-                    )
                     # The pre-history floor hides everything sent before a member joined —
                     # but it filters *lists*, not exact references. The client resolves a
                     # quote, a reply and the thread root by fetching ids it already knows
@@ -21009,10 +21174,16 @@ def build_messenger_router(
                     # discussion group. Explicit ids therefore bypass the floor entirely.
                     floor_filter = "id>?" if selected_ids is None else "1=1"
                     floor_args = (history_floor,) if selected_ids is None else ()
-                    # Корень обсуждения может лежать в теме группы (форуме). Точная
-                    # ссылка по id не должна зависеть от того, в какой теме сообщение:
-                    # иначе тред снова открывается как «пост удалён из группы».
-                    topic_filter = "" if selected_ids is not None else " AND topic_id IS NULL"
+                    topic_filter = " AND topic_id IS NULL"
+                    if selected_ids is not None:
+                        # A discussion can reference a root or comment stored in a forum topic.
+                        topic_filter = """ AND (topic_id IS NULL OR EXISTS (
+                            SELECT 1 FROM channel_post_discussions d
+                            WHERE d.group_id=group_messages.group_id AND d.root_message_id=group_messages.id
+                        ) OR EXISTS (
+                            SELECT 1 FROM channel_post_comments c
+                            WHERE c.group_id=group_messages.group_id AND c.group_message_id=group_messages.id
+                        ))"""
                     selected_limit = limit if selected_ids is None else len(selected_ids)
                     cur = await db.execute(
                         """SELECT id,group_id,CASE WHEN send_as_id IS NULL THEN sender_telegram_id ELSE 0 END AS sender_id,
@@ -21033,7 +21204,7 @@ def build_messenger_router(
                                   group_messages.paid_message_stars AS paid_message_stars,
                                   (SELECT d.channel_id FROM channel_post_discussions d WHERE d.group_id=group_messages.group_id AND d.root_message_id=group_messages.id) AS discussion_channel_id,
                                   (SELECT d.post_id FROM channel_post_discussions d WHERE d.group_id=group_messages.group_id AND d.root_message_id=group_messages.id) AS discussion_post_id
-                           FROM group_messages WHERE group_id=?""" + topic_filter + """ AND (?=0 OR id<?) AND """ + floor_filter + discussion_filter + id_filter + " ORDER BY id DESC LIMIT ?",
+                           FROM group_messages WHERE group_id=?""" + topic_filter + """ AND (?=0 OR id<?) AND """ + floor_filter + id_filter + " ORDER BY id DESC LIMIT ?",
                         (group_id, before_id, before_id) + floor_args + tuple(selected_ids or ()) + (selected_limit,),
                     )
                 rows = await cur.fetchall()
@@ -21177,16 +21348,18 @@ def build_messenger_router(
                 "SELECT 1 FROM group_messages WHERE id=? AND group_id=?",
                 (existing_root, existing_group),
             )
-            if await cur.fetchone() is not None:
+            if await cur.fetchone() is not None and existing_group == group_id:
                 return existing_group, existing_root
-            # Ссылка на корень есть, а самого сообщения в группе нет: его удалили
+            # Ссылка на корень есть, но сообщение перенесено в старую связанную группу или удалено
             # (или почистили историю группы). Клиент получал пустой ответ по
             # `message_ids=` и писал «пост был удалён из группы для обсуждения».
             # Публикация в канале жива — значит корень заводим заново.
             LOGGER.warning("discussion root %s of channel %s is missing, re-creating",
                            existing_root, channel_id)
         cur = await db.execute(
-            "SELECT author_telegram_id,body,media_id,created_at FROM channel_messages WHERE channel_id=? AND id=?",
+            """SELECT author_telegram_id,body,media_id,created_at,entities_json,silent,
+                      media_album_id,media_album_index,media_album_count
+               FROM channel_messages WHERE channel_id=? AND id=?""",
             (channel_id, post_id),
         )
         post = await cur.fetchone()
@@ -21195,9 +21368,10 @@ def build_messenger_router(
         author, body, media_id, created_at = int(post[0]), str(post[1] or ""), post[2], int(post[3])
         # Корень показывается как сообщение от канала (send_as_id), а не от автора публикации.
         cur = await db.execute(
-            """INSERT INTO group_messages(group_id,sender_telegram_id,body,media_id,reply_to_id,created_at,topic_id,send_as_id)
-               VALUES(?,?,?,?,NULL,?,NULL,?)""",
-            (group_id, author, body, media_id, created_at, channel_id),
+            """INSERT INTO group_messages(group_id,sender_telegram_id,body,media_id,created_at,send_as_id,
+                   entities_json,silent,media_album_id,media_album_index,media_album_count)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (group_id, author, body, media_id, created_at, channel_id, *post[4:]),
         )
         root = int(cur.lastrowid)
         await db.execute(
@@ -21206,6 +21380,37 @@ def build_messenger_router(
         )
         return group_id, root
 
+    async def publish_discussion_root(db: Any, channel_id: int, post_id: int, author: int) -> dict[str, int]:
+        cur = await db.execute("SELECT 1 FROM channel_discussion_groups WHERE channel_id=?", (channel_id,))
+        if await cur.fetchone() is None:
+            return {}
+        group_id, root_id = await ensure_post_discussion(db, channel_id, post_id)
+        await record_event(db, "group", root_id, "new_message", author, chat_id=group_id)
+        return {"discussion_group_id": group_id, "comments_count": 0}
+
+    async def notify_discussion_group(channel_id: int, post_id: int, author: int) -> None:
+        async with aiosqlite.connect(db_path()) as db:
+            cur = await db.execute(
+                """SELECT d.group_id,d.root_message_id,c.title,p.body,p.silent
+                   FROM channel_post_discussions d
+                   JOIN channels c ON c.id=d.channel_id
+                   JOIN channel_messages p ON p.id=d.post_id AND p.channel_id=d.channel_id
+                   WHERE d.channel_id=? AND d.post_id=?""",
+                (channel_id, post_id),
+            )
+            root = await cur.fetchone()
+            if root is None:
+                return
+            group_id, root_id, title, body, silent = root
+            cur = await db.execute(
+                "SELECT telegram_id FROM group_members WHERE group_id=? AND telegram_id<>?",
+                (group_id, author),
+            )
+            recipients = [int(row[0]) for row in await cur.fetchall()]
+        await deliver_push_notifications(recipients, title, body,
+            {"scope": "group", "chat_id": str(group_id), "message_id": str(root_id),
+             "silent": str(int(bool(silent))), "discussion_post": "1"})
+
     @router.get("/api/channels/{channel_id}/messages/{post_id}/discussion")
     async def channel_post_discussion(channel_id: int, post_id: int,
                                       authorization: str | None = Header(default=None)) -> dict[str, Any]:
@@ -21213,18 +21418,18 @@ def build_messenger_router(
         async with aiosqlite.connect(db_path()) as db:
             db.row_factory = aiosqlite.Row
             await db.execute("BEGIN IMMEDIATE")
-            group = await channel_discussion_access(db, channel_id, post_id, uid)
+            await channel_discussion_access(db, channel_id, post_id, uid)
             group_id, root = await ensure_post_discussion(db, channel_id, post_id)
             cur = await db.execute(
-                "SELECT COUNT(*),COALESCE(MAX(group_message_id),0) FROM channel_post_comments WHERE channel_id=? AND post_id=?",
-                (channel_id, post_id),
+                "SELECT COUNT(*),COALESCE(MAX(group_message_id),0) FROM channel_post_comments WHERE channel_id=? AND post_id=? AND group_id=?",
+                (channel_id, post_id, group_id),
             )
             row = await cur.fetchone()
             await db.commit()
         return {
             "channel_id": channel_id,
             "post_id": post_id,
-            "group_id": group if group else group_id,
+            "group_id": group_id,
             "root_message_id": root,
             "comments_count": int(row[0]),
             "last_comment_id": int(row[1]),

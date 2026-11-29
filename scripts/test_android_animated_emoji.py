@@ -110,6 +110,11 @@ class AnimatedEmojiBehaviourChecks(unittest.TestCase):
         overlay = self.source("ui/EmojiAnimationsOverlay.java")
         self.assertIn("boolean sameEmojiOnThisMessage = false;", overlay)
         self.assertIn("sameEmojiOnThisMessage = true;", overlay)
+        self.assertIn("emoji.equals(existing.sourceEmoji)", overlay)
+        self.assertIn("existing.stableMessageId == stableId", overlay)
+        chat = self.source("ui/ChatActivity.java")
+        self.assertIn("WaysGramAnimatedEmoji.isMessageAnimation(document)", chat)
+        self.assertIn("if (!drawable.isRunning())", chat)
 
 if __name__ == "__main__":
     unittest.main()

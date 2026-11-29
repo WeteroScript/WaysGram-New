@@ -68,6 +68,7 @@ MESSENGER_TABLES = frozenset(
         "channel_subscriptions",
         "channel_subscription_purchases",
         "channel_messages",
+        "channel_gifts",
         "channel_post_views",
         "channel_member_departures",
         "chat_groups",

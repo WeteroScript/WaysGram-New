@@ -336,9 +336,16 @@ public final class WaysGramProfileGiftsController {
                     uniqueGift.availability_total = supplyTotal;
                     uniqueGift.availability_issued = supplyTotal - Math.min(supplyTotal, supplyRemaining);
                 }
-                TLRPC.TL_peerUser ownerPeer = new TLRPC.TL_peerUser();
-                ownerPeer.user_id = item.optLong("owner_id", UserConfig.getInstance(currentAccount).getClientUserId());
-                uniqueGift.owner_id = ownerPeer;
+                long channelId = item.optLong("channel_id");
+                if (channelId > 0) {
+                    TLRPC.TL_peerChannel ownerPeer = new TLRPC.TL_peerChannel();
+                    ownerPeer.channel_id = org.telegram.tgnet.WaysGramChats.channelTg(channelId);
+                    uniqueGift.owner_id = ownerPeer;
+                } else {
+                    TLRPC.TL_peerUser ownerPeer = new TLRPC.TL_peerUser();
+                    ownerPeer.user_id = item.optLong("owner_id", UserConfig.getInstance(currentAccount).getClientUserId());
+                    uniqueGift.owner_id = ownerPeer;
+                }
                 uniqueGift.flags |= 1; // owner_id is present in the native unique-gift model.
                 TL_stars.starGiftAttributeBackdrop nativeBackdrop =
                         createNativeBackdrop(traits, rarityKey);
@@ -435,6 +442,9 @@ public final class WaysGramProfileGiftsController {
             savedGift.date = (int) Math.min(Integer.MAX_VALUE, acquiredAt);
             savedGift.gift = nativeGift;
             savedGift.saved_id = uniqueId;
+            if (item.optLong("channel_id") > 0) {
+                savedGift.flags |= org.telegram.tgnet.TLObject.FLAG_11;
+            }
             savedGift.gift_num = isCollectible
                     ? (collectionNumber > 0 ? collectionNumber : serialNumber) : 0;
             long senderId = isCollectible ? 0 : item.optLong("sender_id", 0);

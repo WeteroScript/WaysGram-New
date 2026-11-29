@@ -926,6 +926,7 @@
         } catch (error) { finish(error); }
       });
     });
+    promise = promise.then(spacedPatternTile);
     patternTextureCache[key] = promise;
     promise.catch(function () {
       if (patternTextureCache[key] === promise) { delete patternTextureCache[key]; }
@@ -1066,10 +1067,26 @@
     return backdrop && typeof backdrop === "object" ? backdropColor(backdrop, "pattern_color") : "";
   }
 
+  function spacedPatternTile(url) {
+    return new Promise(function (resolve, reject) {
+      var image = new Image();
+      image.onload = function () {
+        try {
+          var tile = document.createElement("canvas");
+          tile.width = tile.height = 144;
+          tile.getContext("2d").drawImage(image, 24, 24, 96, 96);
+          resolve(tile.toDataURL("image/png"));
+        } catch (error) { reject(error); }
+      };
+      image.onerror = reject;
+      image.src = url;
+    });
+  }
+
   function renderPatternTexture(item, node, tileSize) {
     var documentId = patternDocumentId(item);
     var color = patternColorFor(item);
-    var size = (tileSize || 26) + "px";
+    var size = tileSize + "px";
     var generation = modelRenderGeneration;
     if (!documentId || !color || !node) { return; }
     patternTextureAsset(item, documentId).then(function (textureUrl) {
@@ -1098,7 +1115,7 @@
     if (!patternDocumentId(item) || !patternColorFor(item) || !node) { return; }
     // В сетке узор мельче, на большой карточке лота — крупнее: так он читается как
     // фактура, а не как несколько огромных ромбов.
-    var tileSize = eager ? 34 : 24;
+    var tileSize = eager ? 51 : 36;
     if (!eager && window.IntersectionObserver) {
       var observer = new IntersectionObserver(function (entries) {
         if (!entries.some(function (entry) { return entry.isIntersecting; })) { return; }

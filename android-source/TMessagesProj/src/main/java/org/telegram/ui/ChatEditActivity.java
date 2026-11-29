@@ -387,6 +387,10 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                     }
                 }
             }
+            if (org.telegram.tgnet.WaysGramTransport.ENABLED
+                    && !currentChat.creator && !ChatObject.hasAdminRights(currentChat)) {
+                return false;
+            }
         } else {
             currentUser = userId == 0 ? null : getMessagesController().getUser(userId);
             if (currentUser == null) {
@@ -801,7 +805,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         } else {
             nameTextView.setHint(getString("GroupName", R.string.GroupName));
         }
-        nameTextView.setEnabled(currentChat != null || ChatObject.canChangeChatInfo(currentChat));
+        nameTextView.setEnabled(currentUser != null || ChatObject.canChangeChatInfo(currentChat));
         nameTextView.setFocusable(nameTextView.isEnabled());
         nameTextView.getEditText().addTextChangedListener(new TextWatcher() {
             @Override

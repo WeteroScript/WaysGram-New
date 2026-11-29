@@ -116,6 +116,9 @@ public class BillingController implements PurchasesUpdatedListener, BillingClien
         if ("XTR".equalsIgnoreCase(currency)) {
             return "XTR " + LocaleController.formatNumber(amount, ',');
         }
+        if ("GRAM".equalsIgnoreCase(currency)) {
+            return LocaleController.formatNumber(amount, ',') + " Gram";
+        }
         Currency cur = Currency.getInstance(currency);
         if (cur != null) {
             if (currencyInstance == null) {

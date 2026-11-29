@@ -99,6 +99,10 @@ public final class WaysGramAnimatedEmoji {
     }
 
     /** Официальный анимированный эмодзи Telegram (документ из набора реакций) или {@code null}. */
+    public static synchronized boolean isMessageAnimation(TLRPC.Document document) {
+        return document != null && TELEGRAM_EMOJI.get(document.id) == document;
+    }
+
     public static synchronized TLRPC.Document telegramEmoji(String emoji) {
         int index = WaysGramReactionAssets.indexOf(WaysGramReactions.normalize(emoji));
         if (index < 0) {

@@ -1227,6 +1227,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
         public TopView(Context context) {
             super(context);
+            emoji.setCurrentAccount(currentAccount);
             setWillNotDraw(false);
         }
 
@@ -1312,6 +1313,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         private long waysGramPatternId;
 
         public void setBackgroundEmojiId(long emojiId, boolean isCollectible, boolean animated) {
+            if (waysGramPatternId != 0) {
+                emojiLoaded = false;
+                emojiLoadedT.force(false);
+            }
             waysGramPatternId = 0;
             emoji.set(emojiId, animated);
             emoji.setColor(emojiColor);
@@ -1319,7 +1324,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (!animated) {
                 emojiFullT.force(isCollectible);
             }
-            hasEmoji = hasEmoji || emojiId != 0 && emojiId != -1;
+            hasEmoji = emojiId != 0 && emojiId != -1;
             invalidate();
         }
 
@@ -1407,7 +1412,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         canvas.clipRect(0, 0, getMeasuredWidth(), y1);
                         float atop = actionBar.getOccupyStatusBar() ? AndroidUtilities.statusBarHeight : 0;
                         float maxExpand = getHeaderOnlyExtraHeight() + atop + (actionBar.getHeight() - atop) / 2f;
-                        StarGiftPatterns.drawProfileAnimatedPattern(canvas, emoji, getMeasuredWidth(), maxExpand, calculateHeaderExtraDiff(), avatarContainer, 1.0f);
+                        float progress = calculateHeaderExtraDiff();
+                        if (waysGramPatternId != 0) {
+                            progress = Math.max(.45f, progress);
+                        }
+                        StarGiftPatterns.drawProfileAnimatedPattern(canvas, emoji, getMeasuredWidth(), maxExpand, progress, avatarContainer, loadedScale);
                         canvas.restore();
                     }
                 }
@@ -2700,6 +2709,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 } else if (id == report) {
                     ReportBottomSheet.openChat(ProfileActivity.this, getDialogId());
                 } else if (id == edit_channel) {
+                    if (org.telegram.tgnet.WaysGramTransport.ENABLED && chatId != 0 && !isTopic
+                            && !ChatObject.canChangeChatInfo(getMessagesController().getChat(chatId))) {
+                        return;
+                    }
                     if (isTopic) {
                         presentFragment(TopicCreateFragment.create(chatId, topicId));
                     } else {
@@ -11547,7 +11560,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 TLRPC.TL_emojiStatusCollectible status = user.emoji_status instanceof TLRPC.TL_emojiStatusCollectible
                         ? (TLRPC.TL_emojiStatusCollectible) user.emoji_status : null;
                 if (isWaysGramWornGift(status)) {
-                    topView.setWaysGramBackgroundPattern(org.telegram.tgnet.WaysGramProfile.wornPatternDocument(currentAccount, status.collectible_id));
+                    TLRPC.Document pattern = org.telegram.tgnet.WaysGramProfile.wornPatternDocument(currentAccount, status.collectible_id);
+                    if (pattern == null && status.pattern_document_id != 0 && status.pattern_document_id != status.document_id) {
+                        pattern = AnimatedEmojiDrawable.findDocument(currentAccount, status.pattern_document_id);
+                    }
+                    topView.setWaysGramBackgroundPattern(pattern);
                 } else {
                     topView.setBackgroundEmojiId(UserObject.getProfileEmojiId(user), status != null, true);
                 }

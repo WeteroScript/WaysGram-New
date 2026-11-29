@@ -66,6 +66,11 @@ public final class WaysGramGiftUpgrade {
     public static void upgrade(
             Context context, int account, String serial, boolean keepOriginal, final ResultCallback callback
     ) {
+        upgrade(context, account, serial, keepOriginal, null, callback);
+    }
+
+    public static void upgrade(Context context, int account, String serial, boolean keepOriginal,
+                               String channelGiftPath, ResultCallback callback) {
         if (context == null || TextUtils.isEmpty(serial) || callback == null) {
             return;
         }
@@ -94,7 +99,7 @@ public final class WaysGramGiftUpgrade {
             }
             key = existing;
         }
-        client.upgradeGift(serial, key, keepOriginal, new WaysGramGiftCatalogClient.ActionCallback() {
+        client.upgradeGift(serial, key, keepOriginal, channelGiftPath, new WaysGramGiftCatalogClient.ActionCallback() {
             @Override
             public void onComplete(JSONObject result) {
                 client.close();

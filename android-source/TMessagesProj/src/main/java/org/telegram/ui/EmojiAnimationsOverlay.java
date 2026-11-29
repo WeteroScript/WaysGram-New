@@ -297,7 +297,8 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                             messageObject = cell.getMessageObject();
                             photoImage = cell.getPhotoImage();
                         }
-                        if (messageObject != null && messageObject.getId() == drawingObject.messageId) {
+                        if (messageObject != null && (messageObject.getId() == drawingObject.messageId
+                                || drawingObject.stableMessageId != 0 && messageObject.stableId == drawingObject.stableMessageId)) {
                             drawingObject.viewFound = true;
                             float viewX = listView.getX() + child.getX();
                             float viewY = listView.getY() + child.getY();
@@ -635,6 +636,9 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
     public boolean createDrawingObject(String emoji, int viewId, TLRPC.Document viewDocument, @Nullable MessageObject messageObject, int animation, boolean sendTap, boolean sendSeen, float imageW, float imageH, boolean isOutOwner) {
         boolean isPremiumSticker = messageObject != null && messageObject.isPremiumSticker();
         boolean isMessageEffect = messageObject != null && messageObject.getEffect() != null;
+        final boolean waysGramEmoji = org.telegram.tgnet.WaysGramTransport.ENABLED
+                && !isPremiumSticker && !isMessageEffect && emoji != null;
+        final int stableId = waysGramEmoji && messageObject != null ? messageObject.stableId : 0;
         if (isMessageEffect || isPremiumSticker || supportedEmoji.contains(emoji)) {
             ArrayList<TLRPC.Document> arrayList = emojiInteractionsStickersMap.get(emoji);
             if (isMessageEffect || (arrayList != null && !arrayList.isEmpty()) || isPremiumSticker) {
@@ -644,14 +648,12 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                 long thisDocumentId = viewDocument != null ? viewDocument.id : 0;
                 for (int i = 0; i < drawingObjects.size(); i++) {
                     DrawingObject existing = drawingObjects.get(i);
-                    if (existing.messageId == viewId) {
+                    if (existing.messageId == viewId || stableId != 0 && existing.stableMessageId == stableId) {
                         sameAnimationsCountMessageId++;
-                        //Один и тот же эмодзи в одном сообщении рисуется ровно один раз: второй
-                        //объект стартовал с нулевого кадра поверх уже играющего и выглядел как
-                        //рывок через 0,3-0,5 с. Разные эмодзи одного сообщения по-прежнему живут
-                        //отдельно.
+                        // The overlay document is the effect and may differ from the source emoji.
                         long existingDocumentId = existing.document != null ? existing.document.id : existing.documentId;
-                        if (thisDocumentId != 0 && existingDocumentId == thisDocumentId) {
+                        if (waysGramEmoji ? emoji.equals(existing.sourceEmoji)
+                                : thisDocumentId != 0 && existingDocumentId == thisDocumentId) {
                             sameEmojiOnThisMessage = true;
                         }
                         if (!isMessageEffect && (existing.imageReceiver.getLottieAnimation() == null || existing.imageReceiver.getLottieAnimation().isGeneratingCache())) {
@@ -662,7 +664,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                         sameAnimationsCountDocumentId++;
                     }
                 }
-                if (sameEmojiOnThisMessage && !sendTap) {
+                if (sameEmojiOnThisMessage && (!sendTap || waysGramEmoji)) {
                     return false;
                 }
                 if (sendTap && isPremiumSticker && sameAnimationsCountMessageId > 0) {
@@ -756,6 +758,8 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                     drawingObject.randomOffsetY = imageH / 4 * ((random.nextInt() % 101) / 100f);
                 }
                 drawingObject.messageId = viewId;
+                drawingObject.stableMessageId = stableId;
+                drawingObject.sourceEmoji = waysGramEmoji ? emoji : null;
                 drawingObject.document = document;
                 drawingObject.isOut = isOutOwner;
                 drawingObject.imageReceiver.setAllowStartAnimation(true);
@@ -776,7 +780,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                     drawingObject.imageReceiver.setDelegate(new ImageReceiver.ImageReceiverDelegate() {
                         @Override
                         public void didSetImage(ImageReceiver imageReceiver, boolean set, boolean thumb, boolean memCache) {
-                            if (drawingObject.imageReceiver.getLottieAnimation() != null) {
+                            if (!waysGramEmoji && drawingObject.imageReceiver.getLottieAnimation() != null) {
                                 drawingObject.imageReceiver.getLottieAnimation().setCurrentFrame(0, false, true);
                             }
                         }
@@ -790,7 +794,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                             }
                         }
                     });
-                    if (drawingObject.imageReceiver.getLottieAnimation() != null) {
+                    if (!waysGramEmoji && drawingObject.imageReceiver.getLottieAnimation() != null) {
                         drawingObject.imageReceiver.getLottieAnimation().setCurrentFrame(0, false, true);
                     }
                 } else {
@@ -1111,6 +1115,8 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
         boolean removing;
         float removeProgress;
         int messageId;
+        int stableMessageId;
+        String sourceEmoji;
         TLRPC.Document document;
         ImageReceiver imageReceiver = new ImageReceiver();
         private String fileName;

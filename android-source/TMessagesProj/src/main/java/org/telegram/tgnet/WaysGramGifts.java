@@ -449,32 +449,13 @@ public class WaysGramGifts {
             }
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject row = rows.optJSONObject(i);
-                if (row == null) {
-                    continue;
+                if (row == null) continue;
+                JSONObject catalogGift = telegramById.get(row.optString("telegram_gift_id"));
+                if (catalogGift != null) {
+                    ensureSticker(account, catalogGift.optString("id"));
                 }
-                JSONObject tg = telegramById.get(row.optString("telegram_gift_id"));
-                if (tg == null) {
-                    tg = telegramByTitle.get(normalize(row.optString("gift_name")));
-                }
-                if (tg == null) {
-                    continue;
-                }
-                File file = ensureSticker(account, tg.optString("id"));
-                if (file == null) {
-                    file = placeholderSticker(parseId(tg.optString("id")));
-                }
-                if (file == null) {
-                    continue;
-                }
-                TL_stars.TL_starGift gift = toStarGift(tg, file);
-                gift.limited = false; // подарок канала не товар магазина: без счётчика остатка
-                TL_stars.TL_savedStarGift saved = new TL_stars.TL_savedStarGift();
-                saved.date = row.optInt("created_at");
-                saved.gift = gift;
-                saved.saved_id = row.optLong("id");
-                saved.flags |= TLObject.FLAG_11;
-                out.gifts.add(saved);
             }
+            out.gifts.addAll(org.telegram.messenger.waysgram.WaysGramProfileGiftsController.toNativeGifts(rows, account));
             out.count = out.gifts.size();
             return out;
         }

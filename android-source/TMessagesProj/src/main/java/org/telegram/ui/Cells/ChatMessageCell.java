@@ -9740,7 +9740,9 @@ public class ChatMessageCell extends BaseCell implements SeekBar.SeekBarDelegate
                             messageObject.loadAnimatedEmojiDocument();
                         } else {
                             filter = String.format(Locale.US, "%d_%d_nr_messageId=%d" + messageObject.emojiAnimatedStickerColor, w, h, messageObject.stableId);
-                            if (MessageObject.isAnimatedEmoji(messageObject.emojiAnimatedSticker)) {
+                            if (org.telegram.tgnet.WaysGramAnimatedEmoji.isMessageAnimation(messageObject.emojiAnimatedSticker)) {
+                                photoImage.setAutoRepeat(0);
+                            } else if (MessageObject.isAnimatedEmoji(messageObject.emojiAnimatedSticker)) {
                                 photoImage.setAutoRepeat(1);
                             } else {
                                 photoImage.setAutoRepeat(shouldRepeatSticker ? 2 : 3);

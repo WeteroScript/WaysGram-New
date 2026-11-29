@@ -140,7 +140,11 @@ class AndroidGiftSourceChecks(unittest.TestCase):
         start = sheet.index("// WaysGram upgrade: a fixed 25 Stars")
         end = sheet.index("if (savedStarGift.refunded)", start)
         block = sheet[start:end]
-        self.assertIn('savedStarGift.can_upgrade && savedStarGift.gift instanceof TL_stars.TL_starGift)', block)
+        self.assertIn('canUpgradeWaysGramGift() && button != null', block)
+        eligibility = sheet[sheet.index("private boolean canUpgradeWaysGramGift()"):sheet.index("private boolean waysGramUpgradeActive")]
+        self.assertIn('isMineWithActions(currentAccount, dialogId)', eligibility)
+        self.assertIn('savedStarGift.can_upgrade', eligibility)
+        self.assertIn('savedStarGift.gift instanceof TL_stars.TL_starGift', eligibility)
         self.assertIn('new WaysGramAnimatedStarSpan(button)', block)
         self.assertIn('Улучшить за 25 звёзд', block)
         self.assertIn('class WaysGramAnimatedStarSpan extends ReplacementSpan', sheet)
@@ -186,14 +190,16 @@ class AndroidGiftSourceChecks(unittest.TestCase):
         end = sheet.index("public void onTransferClick", start)
         block = sheet[start:end]
         self.assertIn('TL_stars.TL_starGiftUnique', block)
-        self.assertIn('return myProfile && walletCollectible == null', block)
+        self.assertIn('return dialogId > 0 && myProfile && walletCollectible == null', block)
         self.assertIn('topView.setWaysGramTransferOnly(canTransfer)', sheet)
         self.assertIn('this::openWaysGramTransfer)', sheet)
         self.assertIn('if (isWaysGramGift()) {\n            openWaysGramTransfer();', sheet)
         self.assertIn('UserSelectorBottomSheet.TYPE_TRANSFER', block)
         self.assertNotIn('addTONOption', block)
         self.assertIn('recipient <= 0', block)
-        self.assertIn('"/api/messages/gift", body, key', block)
+        self.assertIn('"/api/messages/gift"', block)
+        self.assertIn('+ "/gifts/transfer"', block)
+        self.assertIn('postIdempotent(currentAccount, path, body, key)', block)
         self.assertIn('pending.edit().putString(prefix + "key", key)', block)
         self.assertIn('pending.getString(prefix + "key", "")', block)
         self.assertIn('6L * 24 * 60 * 60 * 1000', block)
@@ -215,7 +221,7 @@ class AndroidGiftSourceChecks(unittest.TestCase):
         self.assertIn('item.optLong("owner_id", currentUserId) != currentUserId', loader)
 
         fill = sheet[sheet.index("public void fillItems("):sheet.index("private static long shopPrice(")]
-        self.assertIn("waysGramMyGiftsLoading || !waysGramMyGifts.isEmpty()", fill)
+        self.assertIn("waysGramMyGiftsLoading || !waysGramGifts.isEmpty()", fill)
         self.assertIn("tabs.add(getString(R.string.Gift2TabMine))", fill)
         self.assertIn("tabs.add(getString(R.string.Gift2TabCollectibles))", fill)
         self.assertLess(fill.index('tabs.add(getString(R.string.Gift2TabMine))'),
@@ -240,7 +246,9 @@ class AndroidGiftSourceChecks(unittest.TestCase):
         transfer_start = transfer.index("public void openWaysGramTransferTo(")
         transfer_end = transfer.index("public void onTransferClick", transfer_start)
         flow = transfer[transfer_start:transfer_end]
-        self.assertIn('"/api/messages/gift", body, key', flow)
+        self.assertIn('"/api/messages/gift"', flow)
+        self.assertIn('+ "/gifts/transfer"', flow)
+        self.assertIn('postIdempotent(currentAccount, path, body, key)', flow)
         self.assertIn("confirmWaysGramTransfer(serial, recipient, key, pending, prefix, false, onSuccess)", flow)
         self.assertIn("if (onSuccess != null)", flow)
         self.assertIn("WaysGramGiftUpgrade.notifyDataChanged()", flow)

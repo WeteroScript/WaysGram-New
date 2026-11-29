@@ -1710,6 +1710,15 @@ public class ChatActivity extends BaseFragment implements
     private final static int open_direct = 70;
     private final static int remove_fee = 71;
     private final static int charge_fee = 72;
+    private boolean canOpenChannelInboxMenu() {
+        if (org.telegram.tgnet.WaysGramTransport.ENABLED) {
+            return ChatObject.isChannelAndNotMegaGroup(currentChat) && currentChat.creator;
+        }
+        return ChatObject.isChannel(currentChat) && !ChatObject.isMonoForum(currentChat)
+                && currentChat.linked_monoforum_id != 0
+                && ChatObject.canManageMonoForum(currentAccount, -currentChat.linked_monoforum_id);
+    }
+
     private static final int waysgram_channel_inbox = 75;
     private static final int waysgram_group_topics = 76;
     private static final int waysgram_group_stories = 78;
@@ -3857,7 +3866,13 @@ public class ChatActivity extends BaseFragment implements
                     WaysGramPaidHistory.show(ChatActivity.this, currentAccount);
                 } else if (id == open_direct) {
                     if (currentChat == null) return;
-                    presentFragment(ChatActivity.of(-currentChat.linked_monoforum_id));
+                    if (org.telegram.tgnet.WaysGramTransport.ENABLED) {
+                        if (canOpenChannelInboxMenu()) {
+                            WaysGramChannelInbox.open(ChatActivity.this, currentAccount, currentChat.id, currentChat.creator);
+                        }
+                    } else {
+                        presentFragment(ChatActivity.of(-currentChat.linked_monoforum_id));
+                    }
                 } else if (id == charge_fee ) {
                     long user_id = dialog_id;
                     long parent_id = 0;
@@ -4496,7 +4511,7 @@ public class ChatActivity extends BaseFragment implements
             }
             if (currentChat != null) {
                 headerItem.lazilyAddSubItem(open_direct, R.drawable.msg_markunread, getString(R.string.ChannelOpenDirect));
-                headerItem.setSubItemShown(open_direct, ChatObject.isChannel(currentChat) && !ChatObject.isMonoForum(currentChat) && currentChat.linked_monoforum_id != 0 && ChatObject.canManageMonoForum(currentAccount, -currentChat.linked_monoforum_id));
+                headerItem.setSubItemShown(open_direct, canOpenChannelInboxMenu());
             }
             if (currentUser != null && chatMode != MODE_SAVED) {
                 headerItem.lazilyAddSubItem(call, R.drawable.msg_callback, LocaleController.getString(R.string.Call));
@@ -8482,6 +8497,12 @@ public class ChatActivity extends BaseFragment implements
         });
         bottomChannelButtonsLayout.setButtonOnClickListener(ChatActivityChannelButtonsLayout.BUTTON_DIRECT, v -> {
             HintsController.Hint.ChannelSuggestHint.doNotShowAgain();
+            if (org.telegram.tgnet.WaysGramTransport.ENABLED) {
+                if (ChatObject.isChannelAndNotMegaGroup(currentChat) && currentChat.broadcast_messages_allowed) {
+                    WaysGramChannelInbox.open(ChatActivity.this, currentAccount, currentChat.id, currentChat.creator);
+                }
+                return;
+            }
             if (currentChat != null && currentChat.linked_monoforum_id != 0) {
                 getMessagesController().putMonoForumLinkedChat(currentChat.id, currentChat.linked_monoforum_id);
                 Bundle bundle = new Bundle();
@@ -22391,7 +22412,7 @@ public class ChatActivity extends BaseFragment implements
                 updateTopPanel(true);
             }
             if (headerItem != null) {
-                headerItem.setSubItemShown(open_direct, ChatObject.isChannel(currentChat) && !ChatObject.isMonoForum(currentChat) && currentChat.linked_monoforum_id != 0 && ChatObject.canManageMonoForum(currentAccount, -currentChat.linked_monoforum_id));
+                headerItem.setSubItemShown(open_direct, canOpenChannelInboxMenu());
             }
         } else if (id == NotificationCenter.didReceiveNewMessages) {
             FileLog.d("ChatActivity didReceiveNewMessages start");
@@ -28274,7 +28295,9 @@ public class ChatActivity extends BaseFragment implements
                             bottomOverlayChatText.setText(LocaleController.getString(ChatObject.isChannelAndNotMegaGroup(currentChat) ? R.string.ChannelJoinNoCaps : R.string.GroupJoinNoCaps));
                             bottomOverlayChatText.setEnabled(true);
                             showGiftButton = chatInfo != null && chatInfo.stargifts_available;
-                            showSuggestButton = currentChat.linked_monoforum_id != 0;
+                            showSuggestButton = org.telegram.tgnet.WaysGramTransport.ENABLED
+                            ? ChatObject.isChannelAndNotMegaGroup(currentChat) && currentChat.broadcast_messages_allowed
+                            : currentChat.linked_monoforum_id != 0;
                             accentTextButton = true;
                         }
                         showBottomOverlayProgress(false, false);
@@ -28294,7 +28317,9 @@ public class ChatActivity extends BaseFragment implements
                     }
                     showBottomOverlayProgress(false, bottomOverlayProgress.getTag() != null);
                     showGiftButton = chatInfo != null && chatInfo.stargifts_available;
-                    showSuggestButton = currentChat.linked_monoforum_id != 0;
+                    showSuggestButton = org.telegram.tgnet.WaysGramTransport.ENABLED
+                            ? ChatObject.isChannelAndNotMegaGroup(currentChat) && currentChat.broadcast_messages_allowed
+                            : currentChat.linked_monoforum_id != 0;
                 } else if (forumTopic != null && forumTopic.closed) {
                     if (!ChatObject.canManageTopic(currentAccount, currentChat, forumTopic)) {
                         Drawable lock = getContext().getResources().getDrawable(R.drawable.msg_mini_lock2).mutate();
@@ -33899,7 +33924,14 @@ public class ChatActivity extends BaseFragment implements
             ImageReceiver imageReceiver = cell.getPhotoImage();
             RLottieDrawable drawable = imageReceiver.getLottieAnimation();
             if (drawable != null) {
-                drawable.restart();
+                if (org.telegram.tgnet.WaysGramAnimatedEmoji.isMessageAnimation(document)) {
+                    if (!drawable.isRunning()) {
+                        drawable.setCurrentFrame(0, false, true);
+                        drawable.start();
+                    }
+                } else {
+                    drawable.restart();
+                }
             }
         }
     }
@@ -38333,9 +38365,16 @@ public class ChatActivity extends BaseFragment implements
                     messageCell.isMonoForum = ChatObject.isMonoForum(currentChat);
                     messageCell.isForumGeneral = ChatObject.isForum(currentChat) && isTopic && getTopicId() == 1;
                     messageCell.isThreadChat = (threadMessageId != 0 || messageCell.isForum && isTopic) && !messageCell.isMonoForum;
-                    messageCell.hasDiscussion = chatMode != MODE_SCHEDULED && chatMode != MODE_WELCOME_MESSAGES && ChatObject.isChannel(currentChat) && currentChat.has_link && !currentChat.megagroup;
+                    boolean hasWaysGramReplies = org.telegram.tgnet.WaysGramTransport.ENABLED
+                            && message.messageOwner.replies != null && message.messageOwner.replies.comments;
+                    messageCell.hasDiscussion = chatMode != MODE_SCHEDULED && chatMode != MODE_WELCOME_MESSAGES
+                            && ChatObject.isChannel(currentChat) && !currentChat.megagroup
+                            && (currentChat.has_link || hasWaysGramReplies);
                     messageCell.isPinned = chatMode == 0 && (pinnedMessageObjects.containsKey(message.getId()) || groupedMessages != null && !groupedMessages.messages.isEmpty() && pinnedMessageObjects.containsKey(groupedMessages.messages.get(0).getId()));
                     messageCell.linkedChatId = chatMode != MODE_SCHEDULED && chatMode != MODE_WELCOME_MESSAGES && chatInfo != null ? chatInfo.linked_chat_id : 0;
+                    if (hasWaysGramReplies && messageCell.hasDiscussion && messageCell.linkedChatId == 0) {
+                        messageCell.linkedChatId = message.messageOwner.replies.channel_id;
+                    }
                     if (chatMode == MODE_SEARCH && searchType == SEARCH_MY_MESSAGES) {
                         messageCell.isRepliesChat = UserObject.isReplyUser(message.getDialogId());
                     } else {

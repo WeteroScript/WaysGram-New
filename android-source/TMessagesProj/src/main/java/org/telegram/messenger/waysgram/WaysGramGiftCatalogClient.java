@@ -459,11 +459,17 @@ public final class WaysGramGiftCatalogClient implements AutoCloseable {
         upgradeGift(serial, persistedKey, false, callback);
     }
 
-    public void previewGiftUpgrade(String serial, ActionCallback callback) {
-        runGiftAction("/api/gifts/" + encodePathSegment(serial) + "/upgrade-preview", "GET", null, callback);
+    public void previewGiftUpgrade(String serial, String channelGiftPath, ActionCallback callback) {
+        String path = channelGiftPath == null ? "/api/gifts/" + encodePathSegment(serial) : channelGiftPath;
+        runGiftAction(path + "/upgrade-preview", "GET", null, callback);
     }
 
     public void upgradeGift(String serial, String persistedKey, boolean keepOriginal, ActionCallback callback) {
+        upgradeGift(serial, persistedKey, keepOriginal, null, callback);
+    }
+
+    public void upgradeGift(String serial, String persistedKey, boolean keepOriginal,
+                            String channelGiftPath, ActionCallback callback) {
         if (callback == null) {
             return;
         }
@@ -481,7 +487,7 @@ public final class WaysGramGiftCatalogClient implements AutoCloseable {
                 ? persistedKey : upgradeIdempotencyKeys.computeIfAbsent(
                         giftSerial, ignored -> "wg-gift-upgrade-" + UUID.randomUUID());
         runGiftAction(
-                "/api/gifts/" + encodePathSegment(giftSerial) + "/upgrade",
+                (channelGiftPath == null ? "/api/gifts/" + encodePathSegment(giftSerial) : channelGiftPath) + "/upgrade",
                 "POST",
                 keepOriginal ? "{\"keep_original_details\":true}" : "{}",
                 idempotencyKey,
