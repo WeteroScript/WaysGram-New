@@ -31,7 +31,9 @@ public final class WaysGramGiftTraits {
 
     /** Trait entry as an object, {@code null} for version 1 traits. */
     public static JSONObject entry(JSONObject traits, String key) {
-        return traits == null ? null : traits.optJSONObject(key);
+        if (traits == null) return null;
+        JSONObject value = traits.optJSONObject(key);
+        return value == null && "pattern".equals(key) ? traits.optJSONObject("symbol") : value;
     }
 
     /** Published name of a trait; empty when the gift has no such trait. */

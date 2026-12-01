@@ -353,6 +353,22 @@ class TelegramMTProtoGiftCatalog:
         }
         self._database_path: Path | None = Path(database_path) if database_path else None
 
+    async def public_emoji_pack(self, name: str) -> bytes:
+        from fastapi import HTTPException
+        from telethon.errors import StickersetInvalidError
+        try:
+            pack = await self.client(functions.messages.GetStickerSetRequest(types.InputStickerSetShortName(name), 0))
+        except StickersetInvalidError as exc:
+            raise HTTPException(404, "Набор эмодзи не найден") from exc
+        if not pack.set.emojis:
+            raise HTTPException(404, "Это не набор эмодзи")
+        return bytes(pack)
+
+    async def public_emoji_documents(self, ids: list[int]) -> list[Any]:
+        docs = await self.client(functions.messages.GetCustomEmojiDocumentsRequest(ids))
+        return [doc for doc in docs if isinstance(doc, types.Document) and doc.id in ids
+                and any(isinstance(attr, types.DocumentAttributeCustomEmoji) for attr in doc.attributes)]
+
     async def sync(self, database_path: Path) -> dict[str, Any]:
         self._database_path = Path(database_path)
         async with self._sync_lock:

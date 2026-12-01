@@ -536,6 +536,9 @@ public class WaysGramTransport {
         TLObject thread = WaysGramThreads.handle(account, request, selfId, expectedToken);
         if (thread != null) return thread;
 
+        TLObject emojiPack = WaysGramEmojiPacks.handle(account, selfId, request);
+        if (emojiPack != null) return emojiPack;
+
         TLObject extra = WaysGramExtras.handle(account, request, selfId, expectedToken);
         if (extra != null) return extra;
 
@@ -1191,6 +1194,11 @@ public class WaysGramTransport {
                 return scheduled;
             }
             if (send.schedule_repeat_period != 0) throw new WaysGramApi.ApiException(400, "SCHEDULE_NOT_SUPPORTED");
+            if (send.rich_message != null) {
+                return sendTo(account, send.peer, "", send.random_id, null, send.reply_to, selfId,
+                        null, null, send.silent, null, WaysGramCards.article(send.rich_message), expectedToken,
+                        approvedPaidFee, sendAsIdentity(send.send_as, send.peer));
+            }
             JSONArray entities = WaysGramMapper.writeTextEntities(send.entities);
             String token = WaysGramApi.getToken(account);
             TLObject sent = sendTo(account, send.peer, send.message, send.random_id, null, send.reply_to, selfId,

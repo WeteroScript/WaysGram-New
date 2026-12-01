@@ -100,7 +100,7 @@ public final class WaysGramAnimatedEmoji {
 
     /** Официальный анимированный эмодзи Telegram (документ из набора реакций) или {@code null}. */
     public static synchronized boolean isMessageAnimation(TLRPC.Document document) {
-        return document != null && TELEGRAM_EMOJI.get(document.id) == document;
+        return document != null && TELEGRAM_EMOJI.containsKey(document.id) && document.attributes.stream().anyMatch(a -> a instanceof TLRPC.TL_documentAttributeCustomEmoji);
     }
 
     public static synchronized TLRPC.Document telegramEmoji(String emoji) {
@@ -108,9 +108,9 @@ public final class WaysGramAnimatedEmoji {
         if (index < 0) {
             return null;
         }
-        TLRPC.Document base = WaysGramReactionAssets.document(index, "appear_animation");
-        if (base == null) {
-            base = WaysGramReactionAssets.document(index, "select_animation");
+        TLRPC.Document base = WaysGramReactionAssets.document(index, "select_animation");
+        if (base == null || !"application/x-tgsticker".equals(base.mime_type)) {
+            base = WaysGramReactionAssets.document(index, "appear_animation");
         }
         if (base == null || !"application/x-tgsticker".equals(base.mime_type)) {
             return null;

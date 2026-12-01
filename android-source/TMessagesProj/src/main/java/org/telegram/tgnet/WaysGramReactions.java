@@ -400,10 +400,10 @@ public final class WaysGramReactions {
             return null;
         }
         String emoji = message.getStickerEmoji();
-        if (emoji == null && message.messageOwner != null) {
+        if (android.text.TextUtils.isEmpty(emoji) && message.messageOwner != null) {
             emoji = message.messageOwner.message;
         }
-        if (emoji == null || !WaysGramAnimatedEmoji.hasEffect(emoji)) {
+        if (emoji == null || !(WaysGramAnimatedEmoji.hasEffect(emoji) || WaysGramReactionAssets.indexOf(emoji) >= 0)) {
             return null;
         }
         return emoji;

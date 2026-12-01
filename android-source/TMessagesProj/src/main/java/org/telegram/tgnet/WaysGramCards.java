@@ -1,6 +1,7 @@
 package org.telegram.tgnet;
 
 import org.json.JSONArray;
+import org.telegram.tgnet.tl.TL_iv;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.telegram.tgnet.tl.TL_update;
@@ -18,12 +19,12 @@ final class WaysGramCards {
             if (input instanceof TLRPC.TL_inputMediaPoll) {
                 TLRPC.TL_inputMediaPoll media = (TLRPC.TL_inputMediaPoll) input;
                 TLRPC.Poll poll = media.poll;
-                if (poll == null || poll.quiz || poll.public_voters || poll.closed || poll.close_date != 0 || poll.close_period != 0
+                if (poll == null || poll.quiz || poll.closed || poll.close_date != 0 || poll.close_period != 0
                         || poll.open_answers || poll.hide_results_until_close || poll.revoting_disabled || poll.shuffle_answers
                         || poll.subscribers_only || !poll.countries_iso2.isEmpty() || media.attached_media != null || media.solution_media != null) {
                     throw new WaysGramApi.ApiException(400, "POLL_OPTIONS_NOT_SUPPORTED");
                 }
-                card.put("kind", "poll").put("title", poll.question.text).put("multiple_choice", poll.multiple_choice);
+                card.put("kind", "poll").put("title", poll.question.text).put("multiple_choice", poll.multiple_choice).put("public_voters", poll.public_voters);
                 for (int i = 0; i < poll.answers.size(); i++) {
                     TLRPC.PollAnswer item = poll.answers.get(i);
                     if (item.input_media != null || item.media != null) throw new WaysGramApi.ApiException(400, "POLL_OPTIONS_NOT_SUPPORTED");
@@ -49,17 +50,71 @@ final class WaysGramCards {
         return result;
     }
 
+    static JSONObject article(TL_iv.TL_inputRichMessage rich) throws WaysGramApi.ApiException {
+        if (!rich.documents.isEmpty() || !rich.photos.isEmpty()) throw new WaysGramApi.ApiException(400, "ARTICLE_MEDIA_UNSUPPORTED");
+        JSONArray blocks = new JSONArray();
+        try {
+            for (TL_iv.PageBlock block : rich.blocks) {
+                String type;
+                if (block instanceof TL_iv.pageBlockTitle) type = "title";
+                else if (block instanceof TL_iv.pageBlockSubtitle) type = "subtitle";
+                else if (block instanceof TL_iv.pageBlockHeader) type = "header";
+                else if (block instanceof TL_iv.pageBlockSubheader) type = "subheader";
+                else if (block instanceof TL_iv.pageBlockParagraph) type = "paragraph";
+                else if (block instanceof TL_iv.pageBlockDivider) type = "divider";
+                else throw new WaysGramApi.ApiException(400, "ARTICLE_BLOCK_UNSUPPORTED");
+                String text = block.text == null ? "" : org.telegram.ui.ArticleViewer.getPlainText(block.text).toString();
+                blocks.put(new JSONObject().put("type", type).put("text", text));
+            }
+            return new JSONObject().put("kind", "article").put("rtl", rich.rtl).put("blocks", blocks);
+        } catch (JSONException e) {
+            throw new WaysGramApi.ApiException(400, "ARTICLE_INVALID");
+        }
+    }
+
     static boolean attach(TLRPC.Message message, JSONObject card, int serverId) {
         if (card == null) return false;
+        if ("article".equals(card.optString("kind"))) {
+            JSONArray blocks = card.optJSONArray("blocks");
+            if (blocks == null) return false;
+            TL_iv.RichMessage rich = new TL_iv.RichMessage();
+            rich.rtl = card.optBoolean("rtl");
+            for (int i = 0; i < blocks.length(); i++) {
+                JSONObject entry = blocks.optJSONObject(i);
+                if (entry == null) continue;
+                TL_iv.PageBlock block;
+                switch (entry.optString("type")) {
+                    case "title": block = new TL_iv.pageBlockTitle(); break;
+                    case "subtitle": block = new TL_iv.pageBlockSubtitle(); break;
+                    case "header": block = new TL_iv.pageBlockHeader(); break;
+                    case "subheader": block = new TL_iv.pageBlockSubheader(); break;
+                    case "paragraph": block = new TL_iv.pageBlockParagraph(); break;
+                    case "divider": block = new TL_iv.pageBlockDivider(); break;
+                    default: continue;
+                }
+                TL_iv.textPlain content = new TL_iv.textPlain();
+                content.text = entry.optString("text");
+                block.text = content;
+                rich.blocks.add(block);
+            }
+            message.rich_message = rich;
+            message.flags2 |= TLObject.FLAG_13;
+            message.message = "";
+            return true;
+        }
         JSONArray items = card.optJSONArray("items");
         if (items == null) return false;
         if ("poll".equals(card.optString("kind"))) {
             TLRPC.TL_messageMediaPoll media = new TLRPC.TL_messageMediaPoll();
             TLRPC.TL_poll poll = new TLRPC.TL_poll();
-            long scope = message.peer_id instanceof TLRPC.TL_peerChat ? 1 : message.peer_id instanceof TLRPC.TL_peerChannel ? 2 : 0;
+            long scope = message.peer_id instanceof TLRPC.TL_peerChat
+                    || (message.peer_id instanceof TLRPC.TL_peerChannel
+                        && WaysGramChats.isGroupChannel(((TLRPC.TL_peerChannel) message.peer_id).channel_id)) ? 1
+                    : message.peer_id instanceof TLRPC.TL_peerChannel ? 2 : 0;
             poll.id = (scope << 32) | Integer.toUnsignedLong(serverId);
             poll.question = text(card.optString("title"));
             poll.multiple_choice = card.optBoolean("multiple_choice");
+            poll.public_voters = card.optBoolean("public_voters");
             TLRPC.TL_pollResults results = new TLRPC.TL_pollResults();
             results.flags = 2 | 4;
             results.total_voters = card.optInt("voters");

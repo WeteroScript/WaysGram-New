@@ -5268,13 +5268,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             // never through the native Telegram Stars payment flow.
             if (canUpgradeWaysGramGift() && button != null) {
                 button.setFilled(true);
-                SpannableStringBuilder upgradeText = new SpannableStringBuilder("Улучшить за "
-                        + org.telegram.messenger.waysgram.WaysGramGiftUpgrade.DEFAULT_PRICE_STARS + " \uFFFC");
-                upgradeText.setSpan(new WaysGramAnimatedStarSpan(button), upgradeText.length() - 1,
-                        upgradeText.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                // A custom inline span is kept intact even when switching between cards.
-                button.setText(upgradeText, false);
-                button.setContentDescription("Улучшить за 25 звёзд");
+                button.setText(getString(R.string.Gift2UpgradeButtonGift), false);
                 button.setSubText(null, !firstSet);
                 button.setOnClickListener(v -> openWaysGramUpgrade(waysGramSerial));
             }
@@ -6462,25 +6456,11 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                     if (org.telegram.messenger.waysgram.WaysGramGiftUpgrade.hasPending(getContext(), currentAccount, serial)) {
                         showWaysGramUpgradePreview(serial, null);
                     } else {
-                        android.widget.Toast.makeText(getContext(), error, android.widget.Toast.LENGTH_LONG).show();
+                        new AlertDialog.Builder(getContext(), resourcesProvider).setMessage(error).setPositiveButton(getString(R.string.OK), null).show();
                     }
                 });
             }
         });
-    }
-
-    private String waysGramExamples(JSONObject pool, String key) {
-        JSONArray list = pool == null ? null : pool.optJSONArray(key);
-        StringBuilder text = new StringBuilder();
-        if (list != null) for (int i = 0; i < Math.min(list.length(), 4); i++) {
-            JSONArray entry = list.optJSONArray(i);
-            String name = entry == null ? "" : entry.optString(0, "");
-            if (!TextUtils.isEmpty(name)) {
-                if (text.length() > 0) text.append(", ");
-                text.append(name);
-            }
-        }
-        return text.length() == 0 ? "Определяется сервером WaysGram" : text.toString();
     }
 
     /**
@@ -6587,7 +6567,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         int price = preview == null ? org.telegram.messenger.waysgram.WaysGramGiftUpgrade.DEFAULT_PRICE_STARS
                 : preview.optInt("price_stars", 0);
         if (price <= 0) {
-            android.widget.Toast.makeText(getContext(), "Не удалось получить цену улучшения", android.widget.Toast.LENGTH_LONG).show();
+            new AlertDialog.Builder(getContext(), resourcesProvider).setMessage("Не удалось получить цену улучшения").setPositiveButton(getString(R.string.OK), null).show();
             return;
         }
         AndroidUtilities.cancelRunOnUIThread(topView.checkToRotateRunnable);
@@ -6598,10 +6578,10 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         topView.patternAttribute[1] = null;
         topView.pattern[1].set((TLRPC.Document) null, false);
         setGiftImage(topView.imageView[1].getImageReceiver(), savedStarGift.gift, MODEL_IMAGE_SIZE_DP);
-        topView.setText(1, "Улучшить подарок", "Внутреннее улучшение WaysGram. Итоговые характеристики случайно выбирает сервер.", null, null);
-        upgradeFeatureCells[0].set(R.drawable.menu_feature_unique, "Модель", waysGramExamples(pool, "models"));
-        upgradeFeatureCells[1].set(R.drawable.menu_feature_unique, "Узор", waysGramExamples(pool, "patterns"));
-        upgradeFeatureCells[2].set(R.drawable.menu_feature_unique, "Фон", waysGramExamples(pool, "backdrops"));
+        topView.setText(1, getString(R.string.Gift2UpgradeTitle), getString(R.string.Gift2UpgradeText), null, null);
+        upgradeFeatureCells[0].set(R.drawable.menu_feature_unique, getString(R.string.Gift2UpgradeFeature1Title), getString(R.string.Gift2UpgradeFeature1Text));
+        upgradeFeatureCells[1].set(R.drawable.menu_feature_transfer, getString(R.string.Gift2UpgradeFeature2Title), getString(R.string.Gift2UpgradeFeature2Text));
+        upgradeFeatureCells[2].set(R.drawable.menu_feature_tradable, getString(R.string.Gift2UpgradeFeature3Title), getString(R.string.Gift2UpgradeFeature3Text));
         boolean pending = org.telegram.messenger.waysgram.WaysGramGiftUpgrade.hasPending(getContext(), currentAccount, serial);
         checkbox.setChecked(pending && org.telegram.messenger.waysgram.WaysGramGiftUpgrade.pendingKeepOriginal(getContext(), currentAccount, serial), false);
         checkboxLayout.setEnabled(!pending);
@@ -6613,20 +6593,8 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         updateUnderButtonContainer();
         button.setFilled(true);
         button.setSubText(null, true);
-        button.setText(pending ? "Повторить подтверждённое улучшение" : "Улучшить за " + price + " звёзд WaysGram", true);
-        button.setOnClickListener(v -> {
-            if (!waysGramUpgradeActive(serial) || button.isLoading()) return;
-            boolean retrying = org.telegram.messenger.waysgram.WaysGramGiftUpgrade.hasPending(getContext(), currentAccount, serial);
-            new AlertDialog.Builder(getContext(), resourcesProvider)
-                    .setTitle("Подтвердить улучшение")
-                    .setMessage(retrying
-                            ? "Повторяем ранее подтверждённый запрос. Повторного списания за этот подарок не будет."
-                            : "С вашего баланса будет списано " + price + " внутренних звёзд WaysGram. "
-                                    + "Это не операция Telegram или TON. Характеристики выбираются случайно.")
-                    .setNegativeButton(getString(R.string.Cancel), null)
-                    .setPositiveButton("Подтвердить", (dialog, which) -> doWaysGramUpgrade(serial))
-                    .show();
-        });
+        button.setText(StarsIntroActivity.replaceStars(LocaleController.formatString(R.string.Gift2UpgradeButton, price), 1.13f, starCached), true);
+        button.setOnClickListener(v -> doWaysGramUpgrade(serial));
         switchPage(PAGE_UPGRADE, true);
         if (pool != null) tryWaysGramPreviewArtwork(serial, pool, generation, WAYSGRAM_PREVIEW_ATTEMPTS);
     }
@@ -6715,7 +6683,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                             checkboxTextView.setText("Повторить с прежним выбором происхождения");
                             button.setText("Повторить подтверждённое улучшение", true);
                         }
-                        android.widget.Toast.makeText(getContext(), error, android.widget.Toast.LENGTH_LONG).show();
+                        new AlertDialog.Builder(getContext(), resourcesProvider).setMessage(error).setPositiveButton(getString(R.string.OK), null).show();
                     }
                 });
     }
@@ -6755,7 +6723,6 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             if (traits == null || attributes == null || result.optInt("unique_num", 0) <= 0) {
                 button.setLoading(false);
                 org.telegram.messenger.waysgram.WaysGramGiftUpgrade.notifyDataChanged();
-                android.widget.Toast.makeText(getContext(), "Подарок улучшен. Обновите инвентарь для просмотра результата.", android.widget.Toast.LENGTH_LONG).show();
                 dismiss();
                 return;
             }
@@ -6798,14 +6765,11 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                 AndroidUtilities.runOnUIThread(() -> {
                     if (!isDismissed() && roller == activeRoller && activeRoller.isRolling()) activeRoller.skip();
                 }, 16000);
-            } else {
-                android.widget.Toast.makeText(getContext(), "Подарок улучшен в WaysGram", android.widget.Toast.LENGTH_SHORT).show();
             }
         } catch (Exception error) {
             org.telegram.messenger.FileLog.e(error);
             button.setLoading(false);
             org.telegram.messenger.waysgram.WaysGramGiftUpgrade.notifyDataChanged();
-            android.widget.Toast.makeText(getContext(), "Подарок улучшен. Обновите инвентарь для просмотра результата.", android.widget.Toast.LENGTH_LONG).show();
             dismiss();
         }
     }
@@ -7675,7 +7639,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                     }
                     if (!retry && !pending.edit().putString(prefix + "key", key)
                             .putLong(prefix + "recipient", recipient).putLong(prefix + "created", System.currentTimeMillis()).commit()) {
-                        android.widget.Toast.makeText(getContext(), "Не удалось сохранить запрос", android.widget.Toast.LENGTH_LONG).show();
+                        new AlertDialog.Builder(getContext(), resourcesProvider).setMessage("Не удалось сохранить запрос").setPositiveButton(getString(R.string.OK), null).show();
                         return;
                     }
                     waysGramTransferInFlight = true;
@@ -7700,7 +7664,6 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                                 waysGramTransferInFlight = false;
                                 if (channelId > 0) StarsController.getInstance(currentAccount).invalidateProfileGifts(recipient);
                                 org.telegram.messenger.waysgram.WaysGramGiftUpgrade.notifyDataChanged();
-                                android.widget.Toast.makeText(getContext(), "Подарок передан", android.widget.Toast.LENGTH_LONG).show();
                                 if (onSuccess != null) {
                                     try {
                                         onSuccess.run();
@@ -9467,56 +9430,6 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         @Override
         public int getIntrinsicHeight() {
             return dp(sizeDp);
-        }
-    }
-
-    /** Hand-drawn, gently animated inline star for the WaysGram upgrade price. */
-    private static final class WaysGramAnimatedStarSpan extends ReplacementSpan {
-        private final View host;
-        private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path star = new Path();
-        private final long startedAt = android.os.SystemClock.uptimeMillis();
-
-        WaysGramAnimatedStarSpan(View host) {
-            this.host = host;
-            for (int i = 0; i < 10; i++) {
-                double angle = -Math.PI / 2 + i * Math.PI / 5;
-                float radius = dp(i % 2 == 0 ? 8f : 3.8f);
-                float x = (float) Math.cos(angle) * radius;
-                float y = (float) Math.sin(angle) * radius;
-                if (i == 0) star.moveTo(x, y); else star.lineTo(x, y);
-            }
-            star.close();
-        }
-
-        @Override public int getSize(@NonNull Paint paint, CharSequence text, int start, int end,
-                                    @Nullable Paint.FontMetricsInt fm) {
-            return dp(21);
-        }
-
-        @Override public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end,
-                                   float x, int top, int y, int bottom, @NonNull Paint paint) {
-            float phase = (android.os.SystemClock.uptimeMillis() - startedAt) / 1000f;
-            float pulse = 1f + .07f * (float) Math.sin(phase * 3.2f);
-            canvas.save();
-            canvas.translate(x + dp(10), (top + bottom) / 2f);
-            canvas.rotate(7f * (float) Math.sin(phase * 1.6f));
-            canvas.scale(pulse, pulse);
-            ink.setStyle(Paint.Style.FILL);
-            ink.setColor(0xffffc934);
-            ink.setAlpha(paint.getAlpha());
-            canvas.drawPath(star, ink);
-            ink.setStyle(Paint.Style.STROKE);
-            ink.setStrokeWidth(dp(0.8f));
-            ink.setColor(0xffffa91f);
-            ink.setAlpha(paint.getAlpha());
-            canvas.drawPath(star, ink);
-            ink.setStyle(Paint.Style.FILL);
-            ink.setColor(0xffffefb1);
-            ink.setAlpha((int) (paint.getAlpha() * .8f));
-            canvas.drawCircle(-dp(2), -dp(3), dp(1.1f), ink);
-            canvas.restore();
-            if (host != null && host.isShown()) host.postInvalidateDelayed(33);
         }
     }
 

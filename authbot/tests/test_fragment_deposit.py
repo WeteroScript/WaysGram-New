@@ -137,6 +137,10 @@ def test_deposited_gift_is_listed_bought_and_notifies_seller(env) -> None:
             assert own.json()["listings"][0]["serial_number"] == serial
             assert own.json()["listings"][0]["mine"] is True
 
+            blocked = await client.post(f"/api/me/fragment/gifts/{serial}/withdraw",
+                                        headers=headers(101), json={})
+            assert blocked.status_code == 409, blocked.text
+
             purchased = await client.post(
                 f"/api/gift-market/{listed.json()['listing_id']}/purchase", headers=headers(102)
             )

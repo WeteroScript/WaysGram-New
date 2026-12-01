@@ -167,7 +167,7 @@
   .big-art .pattern-texture.active { opacity: .22; }
   .tile .model-art, .big-art .model-art {
     position: absolute; inset: 5%; display: flex; align-items: center; justify-content: center;
-    visibility: hidden; opacity: 0; transition: opacity .15s ease; z-index: 2;
+    visibility: hidden; opacity: 0; z-index: 2;
   }
   .tile .model-art.active, .big-art .model-art.active { visibility: visible; opacity: 1; }
   .tile .model-art svg, .tile .model-art video,
@@ -181,14 +181,6 @@
   .tile .price .state.green { color: var(--green); }
   .tile .price .state.blue { color: var(--blue); }
   .tile .price .state.muted { color: var(--muted); }
-  .inventory-item { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-  .inventory-item .tile { width: 100%; }
-  .inventory-withdraw {
-    min-height: 34px; border: 1px solid var(--line); border-radius: 9px;
-    background: var(--card); color: var(--blue); font-size: 13px; font-weight: 700;
-  }
-  .inventory-withdraw[disabled] { opacity: .5; }
-
   .hint { margin: 6px 12px; }
   .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
   .ico {
@@ -442,7 +434,6 @@
     <div class="card hint">
       <div class="label">Купленные и переданные подарки хранятся у @fragment. Выставьте подарок на продажу или нажмите «Вывести», чтобы получить его в профиль.</div>
       <div class="link" id="copy-fragment" style="margin-top: 6px;">Скопировать @fragment</div>
-      <div class="hint" id="page-stamp" style="opacity: .45; font-size: 11px;">__PAGE_STAMP__</div>
     </div>
     <div class="grid" id="inventory-grid"></div>
   </section>
@@ -1517,7 +1508,6 @@
       container.innerHTML = '<div class="empty">' + esc(emptyMessage || "Пока пусто.") + "</div>";
       return;
     }
-    var inventory = container.id === "inventory-grid";
     container.innerHTML = items.map(function (item, index) {
       var emoji = String(item.gift_emoji || "🎁");
       var price = priceOf(item) > 0 ? priceLabel(item) : "";
@@ -1526,7 +1516,7 @@
         ? (item.is_listed ? "На продаже" : "В инвентаре")
         : "Продаётся";
       var stateClass = owned ? (item.is_listed ? "blue" : "muted") : "green";
-      var tile = '<button class="tile" data-index="' + index + '">'
+      return '<button class="tile" data-index="' + index + '">'
         + '<span class="art" style="background:' + colorFor(item) + '">'
         + (uniqueNumber > 0 ? '<span class="tile-number">#' + num(uniqueNumber) + '</span>' : "")
         + '<span class="pattern-texture" aria-hidden="true"></span>'
@@ -1535,11 +1525,6 @@
         + '<span class="price"><span class="grow">' + price + "</span>"
         + '<span class="state ' + stateClass + '">' + esc(stateText) + "</span></span>"
         + "</button>";
-      return inventory
-        ? '<div class="inventory-item">' + tile
-          + '<button class="inventory-withdraw" data-index="' + index + '"'
-          + ' data-confirm="Вывести подарок из Fragment?" data-confirm-ok="Вывести">Вывести</button></div>'
-        : tile;
     }).join("");
 
     Array.prototype.forEach.call(container.querySelectorAll(".tile"), function (tile) {
@@ -1550,16 +1535,11 @@
       // только внутри лота. Раньше сетка показывала базовый стикер коллекции — из-за
       // этого у лотов с моделью «пропадал» их собственный вид.
       artwork(item.telegram_gift_id, img, emoji);
-      requestModelArtwork(item, tile.querySelector(".model-art"), img, emoji, false, true);
+      requestModelArtwork(item, tile.querySelector(".model-art"), img, emoji, Number(tile.dataset.index) < 6, true);
       requestPatternTexture(item, tile.querySelector(".pattern-texture"), false);
       tile.addEventListener("click", function () { openGift(item, owned); });
     });
-    if (inventory) {
-      Array.prototype.forEach.call(container.querySelectorAll(".inventory-withdraw"), function (button) {
-        var item = items[Number(button.dataset.index)];
-        button.addEventListener("click", function () { withdrawGift(item, button); });
-      });
-    }
+
   }
 
   function openGift(item, owned) {
@@ -1606,10 +1586,10 @@
         html += '<div class="card"><div class="label">Цена продажи</div>'
           + currencyField("sell-currency", item.currency)
           + '<input class="field" id="sell-price" inputmode="numeric" placeholder="Сумма"></div>'
-          + '<button class="primary" id="sell-gift">Продать</button>';
-      }
-      html += '<button class="primary" id="withdraw-gift"'
+          + '<button class="primary" id="sell-gift">Выставить</button>'
+          + '<button class="primary" id="withdraw-gift"'
         + ' data-confirm="Вывести подарок из Fragment?" data-confirm-ok="Вывести">Вывести</button>';
+      }
     } else if (!owned) {
       html += '<div class="card"><div class="label">Цена продажи</div>'
         + '<div class="value big">' + priceLabel(item) + "</div></div>"
@@ -1624,7 +1604,7 @@
       html += '<div class="card"><div class="label">Цена продажи</div>'
         + currencyField("sell-currency", item.currency)
         + '<input class="field" id="sell-price" inputmode="numeric" placeholder="Сумма"></div>'
-        + '<button class="primary" id="sell-gift">Продать</button>';
+        + '<button class="primary" id="sell-gift">Выставить</button>';
     }
 
     openDetail(html);
@@ -1645,7 +1625,7 @@
             state.ownListings = null;
             state.inventory = null;
             state.tab = "inventory";
-            toast("Подарок куплен и добавлен в инвентарь Fragment");
+
             closeDetail();
           })
           .catch(function (error) { toast(error.message); });
@@ -1663,7 +1643,7 @@
             state.inventory = null;
             state.gifts = null;
             state.ownListings = null;
-            toast("Подарок снят с продажи");
+
             closeDetail();
           })
           .catch(function (error) { toast(error.message); });
@@ -1680,7 +1660,7 @@
             state.inventory = null;
             state.gifts = null;
             state.ownListings = null;
-            toast("Подарок выставлен на рынок");
+
             closeDetail();
           })
           .catch(function (error) { toast(error.message); });
@@ -1701,7 +1681,7 @@
       state.inventory = null;
       state.gifts = null;
       state.ownListings = null;
-      toast("Подарок выведен из Fragment — он пришёл в чат от @fragment");
+
       if (!$('view-detail').hidden) {
         state.tab = "inventory";
         closeDetail();

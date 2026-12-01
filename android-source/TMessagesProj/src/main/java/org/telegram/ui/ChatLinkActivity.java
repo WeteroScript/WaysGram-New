@@ -470,8 +470,13 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
                                 req.broadcast = MessagesController.getInputChannel(currentChat);
                                 req.group = new TLRPC.TL_inputChannelEmpty();
                             } else {
-                                req.broadcast = new TLRPC.TL_inputChannelEmpty();
-                                req.group = MessagesController.getInputChannel(currentChat);
+                                if (org.telegram.tgnet.WaysGramTransport.ENABLED) {
+                                    req.broadcast = MessagesController.getInputChannel(c);
+                                    req.group = new TLRPC.TL_inputChannelEmpty();
+                                } else {
+                                    req.broadcast = new TLRPC.TL_inputChannelEmpty();
+                                    req.group = MessagesController.getInputChannel(currentChat);
+                                }
                             }
                             int requestId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                                 try {
@@ -480,6 +485,10 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
 
                                 }
                                 progressDialog[0] = null;
+                                if (error != null) {
+                                    org.telegram.ui.Components.BulletinFactory.of(this).createErrorBulletin(error.text).show();
+                                    return;
+                                }
                                 info.linked_chat_id = 0;
                                 NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.chatInfoDidLoad, info, 0, false, false);
                                 AndroidUtilities.runOnUIThread(() -> getMessagesController().loadFullChat(currentChatId, 0, true), 1000);

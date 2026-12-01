@@ -135,7 +135,7 @@ class AndroidGiftSourceChecks(unittest.TestCase):
         self.assertIn('unknown.permille = -1', profile)
         self.assertIn('WaysGramGiftAttributes.traitDocument(', profile)
 
-    def test_waysgram_upgrade_button_uses_drawn_animated_star_and_not_on_nfts(self):
+    def test_waysgram_upgrade_button_uses_stock_label_and_not_on_nfts(self):
         sheet = self.source("ui/Stars/StarGiftSheet.java")
         start = sheet.index("// WaysGram upgrade: a fixed 25 Stars")
         end = sheet.index("if (savedStarGift.refunded)", start)
@@ -145,11 +145,8 @@ class AndroidGiftSourceChecks(unittest.TestCase):
         self.assertIn('isMineWithActions(currentAccount, dialogId)', eligibility)
         self.assertIn('savedStarGift.can_upgrade', eligibility)
         self.assertIn('savedStarGift.gift instanceof TL_stars.TL_starGift', eligibility)
-        self.assertIn('new WaysGramAnimatedStarSpan(button)', block)
-        self.assertIn('Улучшить за 25 звёзд', block)
-        self.assertIn('class WaysGramAnimatedStarSpan extends ReplacementSpan', sheet)
-        self.assertIn('canvas.drawPath(star, ink)', sheet)
-        self.assertIn('host.isShown()) host.postInvalidateDelayed(33)', sheet)
+        self.assertIn('getString(R.string.Gift2UpgradeButtonGift)', block)
+        self.assertIn('formatString(R.string.Gift2UpgradeButton, price)', sheet)
 
     def test_upgrade_preview_confirm_reveal_and_durable_retry(self):
         sheet = self.source("ui/Stars/StarGiftSheet.java")
@@ -157,7 +154,7 @@ class AndroidGiftSourceChecks(unittest.TestCase):
         for fragment in ('client.previewGiftUpgrade(serial', 'showWaysGramUpgradePreview(serial, preview)',
                          'switchPage(PAGE_UPGRADE, true)', 'waysGramCandidateAttributes(giftId, pool)',
                          'topView.setPreviewingAttributes(attributes)', 'new AlertDialog.Builder',
-                         'Это не операция Telegram или TON.', 'doWaysGramUpgrade(serial)',
+                         'doWaysGramUpgrade(serial)',
                          'WaysGramGiftUpgrade.upgrade(getContext(), currentAccount, serial, keep',
                          'result.optJSONObject("roll_pool")', 'roller.preload(actualPool)',
                          'savedStarGift.gift = gift', 'rolling = animate',

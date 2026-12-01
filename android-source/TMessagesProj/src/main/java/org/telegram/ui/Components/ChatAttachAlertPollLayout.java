@@ -124,8 +124,8 @@ public class ChatAttachAlertPollLayout extends ChatAttachAlert.AttachAlertLayout
     private final WebPageLoader webPageLoader;
 
     private boolean allowRevoting = true;
-    private boolean shuffleOptions = true;
-    private boolean allowAddingOptions = true;
+    private boolean shuffleOptions = !org.telegram.tgnet.WaysGramTransport.ENABLED;
+    private boolean allowAddingOptions = !org.telegram.tgnet.WaysGramTransport.ENABLED;
 
     private int pollLimitDuration; // relative time
     private int pollLimitDeadline; // absolute time

@@ -414,18 +414,8 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                 } else if (drawingObject.imageReceiver.getLottieAnimation() != null && drawingObject.imageReceiver.getLottieAnimation().isRunning()) {
                     drawingObject.wasPlayed = true;
                 } else if (drawingObject.imageReceiver.getLottieAnimation() != null) {
-                    if (drawingObject.wasPlayed) {
-                        // Однократный эффект не должен перезапускаться сам: lottie
-                        // останавливается на последнем кадре раньше порога удаления, и
-                        // прежний безусловный restart прокручивал эффект заново с нуля —
-                        // отсюда «повторное проигрывание» и дёрганье при скролле.
-                        drawingObject.removing = true;
-                        drawingObject.removeProgress = 1f;
-                    } else {
-                        // Анимация ещё не стартовала (например, генерируется кэш):
-                        // запускаем её, но не отматываем уже сыгранный эффект назад.
-                        drawingObject.imageReceiver.getLottieAnimation().start();
-                    }
+                    // Resume at the current frame after a cache/decode stall.
+                    drawingObject.imageReceiver.getLottieAnimation().start();
                 }
             }
             if (drawingObjects.isEmpty()) {
@@ -462,7 +452,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
         }
         if (chatActivity.currentUser == null) return show;
         Integer printingType = MessagesController.getInstance(currentAccount).getPrintingStringType(dialogId, threadMsgId);
-        boolean canShowHint = true;
+        boolean canShowHint = chatActivity.currentUser != null;
         if (printingType != null && printingType == 5) {
             canShowHint = false;
         }
@@ -571,7 +561,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
             return;
         }
         String emoji = messageObject.getStickerEmoji();
-        if (emoji == null) {
+        if (android.text.TextUtils.isEmpty(emoji)) {
             emoji = messageObject.messageOwner.message;
         }
         emoji = unwrapEmoji(emoji);
@@ -613,7 +603,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
             return false;
         }
         String emoji = messageObject.getStickerEmoji();
-        if (emoji == null) {
+        if (android.text.TextUtils.isEmpty(emoji)) {
             emoji = messageObject.messageOwner.message;
         }
         if (view.getEffect() == null && emoji == null) {

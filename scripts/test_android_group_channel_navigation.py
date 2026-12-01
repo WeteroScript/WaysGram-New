@@ -54,17 +54,8 @@ class GroupChannelNavigationChecks(unittest.TestCase):
         edit = self.source("ui/ChatEditActivity.java")
         self.assertNotIn("TextCell discussionCell = new TextCell(context);", edit)
         self.assertNotIn("TextCell inboxCell = new TextCell(context);", edit)
-        self.assertIn("WaysGramDiscussions.openGroup(this, currentAccount, chatId, info.linked_chat_id)", edit)
-        self.assertIn("WaysGramDiscussions.openChannel(this, info.linked_chat_id)", edit)
-        self.assertIn("WaysGramDiscussions.groupSettings(this, currentAccount, chatId);", edit)
-        self.assertIn("!isChannel && info.linked_chat_id == 0 && !currentChat.creator", edit)
-        self.assertIn("if (isChannel) {", edit)
-        self.assertIn("info != null && info.linked_chat_id != 0", edit)
-        # Управление привязкой канала осталось по долгому нажатию; группа не передаёт
-        # свой id в channel discussion endpoint.
-        self.assertIn("linkedCell.setOnLongClickListener", edit)
-        self.assertIn("WaysGramTransport.ENABLED && isChannel", edit)
-        self.assertIn("WaysGramDiscussions.settings(this, currentAccount, chatId);", edit)
+        self.assertIn("WaysGramDiscussions.chooseLinkedChannel(this, currentAccount, chatId)", edit)
+        self.assertNotIn("linkedCell.setOnLongClickListener", edit)
         self.assertIn("ChatLinkActivity fragment = new ChatLinkActivity(chatId);", edit)
 
     def test_group_full_profile_exposes_its_linked_channel_and_group_type(self):
@@ -97,11 +88,9 @@ class GroupChannelNavigationChecks(unittest.TestCase):
         self.assertIn('return "/api/channels/" + WaysGramChats.channelServer(peerId) + "/stories";', stories)
         self.assertNotIn("isChannel(", stories)
 
-    def test_chat_themes_answer_is_empty_not_an_error(self):
-        extras = self.source("tgnet/WaysGramExtras.java")
-        self.assertIn("request instanceof TL_account.getChatThemes", extras)
-        self.assertIn("themes.hash = 0;", extras)
-        self.assertIn("import org.telegram.tgnet.tl.TL_account;", extras)
+    def test_chat_themes_reach_the_catalog(self):
+        self.assertNotIn("request instanceof TL_account.getChatThemes", self.source("tgnet/WaysGramExtras.java"))
+        self.assertIn("request instanceof TL_account.getChatThemes", self.source("tgnet/WaysGramChatThemes.java"))
 
 
 if __name__ == "__main__":

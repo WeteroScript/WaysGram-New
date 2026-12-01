@@ -126,7 +126,7 @@ def test_gift_filters_own_listings_and_refresh_interval(env) -> None:
 
 def test_fragment_inventory_supports_withdrawal_price_and_trait_backdrops() -> None:
     body = PAGE.read_text(encoding="utf-8")
-    assert 'class="inventory-withdraw"' in body
+    assert 'class="inventory-withdraw"' not in body
     assert 'id="withdraw-gift"' in body
     assert "/api/me/fragment/gifts/" in body and "/withdraw" in body
     assert "item.price_grams" in body
@@ -302,8 +302,7 @@ def test_gift_card_has_no_debug_text(env) -> None:
             assert "debugLines" not in body
             assert 'class="diag"' not in body
             assert "__PAGE_STAMP__" not in body
-            # Штамп остался один — в подсказке под вкладками.
-            assert body.count("Fragment · 28.11.2026 · r8") == 1
+            assert "page-stamp" not in body
 
     run(scenario())
 
@@ -379,7 +378,7 @@ def test_grids_do_not_play_the_model_animation(env) -> None:
             body = (await client.get("/fragment")).text
             grid = body[body.index("function drawGrid"):body.index("function withdrawGift")]
             # Модель в сетке видна, но неподвижна: последний аргумент включает staticOnly.
-            assert 'requestModelArtwork(item, tile.querySelector(".model-art"), img, emoji, false, true)' in grid
+            assert 'requestModelArtwork(item, tile.querySelector(".model-art"), img, emoji, Number(tile.dataset.index) < 6, true)' in grid
             assert "artwork(item.telegram_gift_id, img, emoji)" in grid
             assert 'requestPatternTexture(item, tile.querySelector(".pattern-texture"), false)' in grid
             # В карточке лота модель по-прежнему запускается и играет.
@@ -416,11 +415,9 @@ def test_actions_ask_for_confirmation(env) -> None:
                           "Вывести подарок из Fragment?", "Снять лот с продажи?"):
                 assert title in body, title
             # Метка стоит на всех кнопках, которые меняют деньги и владение.
-            assert body.count("data-confirm=") >= 6
-            for button in ("buy", "buy-gift", "withdraw-gift", "unlist", "unlist-gift",
-                           "inventory-withdraw"):
-                marker = ('class="inventory-withdraw"' if button == "inventory-withdraw"
-                          else 'id="' + button + '"')
+            assert body.count("data-confirm=") >= 5
+            for button in ("buy", "buy-gift", "withdraw-gift", "unlist", "unlist-gift"):
+                marker = 'id="' + button + '"'
                 index = body.index(marker)
                 window = body[index:index + 260]
                 assert "data-confirm" in window, button

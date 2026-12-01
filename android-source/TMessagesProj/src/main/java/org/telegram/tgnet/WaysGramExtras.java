@@ -5,7 +5,6 @@ import android.text.TextUtils;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_ephemeral;
 import org.telegram.tgnet.tl.TL_update;
 
@@ -111,13 +110,6 @@ public final class WaysGramExtras {
             return sendWelcomeMessage(account, (TL_ephemeral.TL_sendMessage) request, selfId);
         } else if (request instanceof TLRPC.TL_messages_setChatWallPaper) {
             return setChatWallpaper(account, (TLRPC.TL_messages_setChatWallPaper) request, selfId);
-        } else if (request instanceof TL_account.getChatThemes) {
-            // Экран «Appearance» в чате спрашивает список тем при каждом открытии. Тем в стиле
-            // Telegram у WaysGram нет, но пустая выдача — это нормальный ответ, а не METHOD_NOT_SUPPORTED
-            // с тостом «Это действие пока не поддерживается».
-            TL_account.TL_themes themes = new TL_account.TL_themes();
-            themes.hash = 0;
-            return themes;
         }
         return null;
     }

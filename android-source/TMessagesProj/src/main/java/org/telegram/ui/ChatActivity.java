@@ -33925,10 +33925,7 @@ public class ChatActivity extends BaseFragment implements
             RLottieDrawable drawable = imageReceiver.getLottieAnimation();
             if (drawable != null) {
                 if (org.telegram.tgnet.WaysGramAnimatedEmoji.isMessageAnimation(document)) {
-                    if (!drawable.isRunning()) {
-                        drawable.setCurrentFrame(0, false, true);
-                        drawable.start();
-                    }
+                    drawable.restart(true);
                 } else {
                     drawable.restart();
                 }
@@ -42352,7 +42349,7 @@ public class ChatActivity extends BaseFragment implements
                 } else {
                     toastForNotStackedDice.run();
                 }
-            } else if (message.isAnimatedEmoji() && (!message.isAnimatedAnimatedEmoji() || emojiAnimationsOverlay.supports(MessageObject.findAnimatedEmojiEmoticon(message.getDocument())) && (currentUser != null || org.telegram.tgnet.WaysGramReactions.hasEmojiEffect(message))) || message.isPremiumSticker()) {
+            } else if (org.telegram.tgnet.WaysGramReactions.hasEmojiEffect(message) || message.isAnimatedEmoji() && (!message.isAnimatedAnimatedEmoji() || emojiAnimationsOverlay.supports(MessageObject.findAnimatedEmojiEmoticon(message.getDocument())) && (currentUser != null || org.telegram.tgnet.WaysGramReactions.hasEmojiEffect(message))) || message.isPremiumSticker()) {
                 restartSticker(cell);
                 emojiAnimationsOverlay.onTapItem(cell, ChatActivity.this, true);
                 chatListView.cancelClickRunnables(false);

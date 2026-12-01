@@ -282,7 +282,7 @@ public class WaysGramMapper {
         status.slug = "waysgram://" + gift.optString("serial_number");
         JSONObject traits = gift.optJSONObject("traits");
         JSONObject model = traits == null ? null : traits.optJSONObject("model");
-        JSONObject pattern = traits == null ? null : traits.optJSONObject("pattern");
+        JSONObject pattern = org.telegram.messenger.waysgram.WaysGramGiftTraits.entry(traits, "pattern");
         JSONObject backdrop = traits == null ? null : traits.optJSONObject("backdrop");
         status.document_id = resolveWornDocument(gift, traits, "model", model);
         status.pattern_document_id = resolveWornDocument(gift, traits, "pattern", pattern);
@@ -305,7 +305,7 @@ public class WaysGramMapper {
      */
     private static long resolveWornDocument(JSONObject gift, JSONObject traits, String kind, JSONObject trait) {
         long documentId = trait == null ? 0 : trait.optLong("document_id", 0);
-        if (documentId != 0 || traits == null || trait == null) {
+        if (documentId != 0 || traits == null) {
             return documentId;
         }
         String giftId = gift.optString("telegram_gift_id", "");
@@ -492,6 +492,7 @@ public class WaysGramMapper {
             else if (entity instanceof TLRPC.TL_messageEntityTextUrl) type = "text_url";
             else if (entity instanceof TLRPC.TL_messageEntityUrl) type = "url";
             else if (entity instanceof TLRPC.TL_messageEntityMention) type = "mention";
+            else if (entity instanceof TLRPC.TL_messageEntityCustomEmoji) type = "custom_emoji";
             else if (entity instanceof TLRPC.TL_messageEntityHashtag) type = "hashtag";
             else throw new WaysGramApi.ApiException(400, "FORMATTING_NOT_SUPPORTED");
             try {
@@ -499,6 +500,7 @@ public class WaysGramMapper {
                 item.put("type", type);
                 item.put("offset", entity.offset);
                 item.put("length", entity.length);
+                if (type.equals("custom_emoji")) item.put("document_id", Long.toString(((TLRPC.TL_messageEntityCustomEmoji) entity).document_id));
                 if (type.equals("pre")) item.put("language", entity.language == null ? "" : entity.language);
                 if (type.equals("text_url")) item.put("url", entity.url == null ? "" : entity.url);
                 out.put(item);
@@ -528,6 +530,7 @@ public class WaysGramMapper {
             String type = item.optString("type", "");
             TLRPC.MessageEntity entity;
             switch (type) {
+                case "custom_emoji": entity = new TLRPC.TL_messageEntityCustomEmoji(); ((TLRPC.TL_messageEntityCustomEmoji) entity).document_id = item.optLong("document_id"); break;
                 case "bold": entity = new TLRPC.TL_messageEntityBold(); break;
                 case "italic": entity = new TLRPC.TL_messageEntityItalic(); break;
                 case "underline": entity = new TLRPC.TL_messageEntityUnderline(); break;

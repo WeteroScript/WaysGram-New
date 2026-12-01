@@ -9690,7 +9690,7 @@ def test_channel_polls_reports_owner_and_rank(api_env) -> None:
             channel_id = channel.json()["id"]
             assert (await client.post("/api/channels/join", headers=voter,
                                       json={"invite_link": channel.json()["invite_link"]})).status_code == 200
-            poll_card = {"kind": "poll", "title": "Какой вариант?", "multiple_choice": False,
+            poll_card = {"kind": "poll", "public_voters": True, "title": "Какой вариант?", "multiple_choice": False,
                          "items": [{"id": 1, "text": "Первый"}, {"id": 2, "text": "Второй"}]}
             post = await client.post(f"/api/channels/{channel_id}/messages", headers=owner,
                                      json={"body": "Голосуем", "card": poll_card})

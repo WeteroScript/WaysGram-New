@@ -79,7 +79,7 @@ class FragmentMiniAppChecks(unittest.TestCase):
         self.assertIn('backdropColor(backdrop, "center_color")', self.page)
         self.assertIn('backdropColor(backdrop, "edge_color")', self.page)
         self.assertIn("/api/gift-backdrops", self.page)
-        self.assertIn('class="inventory-withdraw"', self.page)
+        self.assertNotIn('class="inventory-withdraw"', self.page)
         self.assertIn("/api/me/fragment/gifts/", self.page)
         self.assertIn("/api/telegram/gifts/", self.page)
         self.assertIn("if (interval >= 10000)", self.page)

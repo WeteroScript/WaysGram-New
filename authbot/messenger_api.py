@@ -507,8 +507,8 @@ def _collectible_trait_pool(
 
 
 def _gift_supports_upgrade(gift_id: str, metadata: dict[str, Any] | None) -> bool:
-    if metadata and "can_upgrade" in metadata:
-        return bool(metadata["can_upgrade"])
+    if metadata and metadata.get("can_upgrade"):
+        return True
     # The bundled official pools also establish eligibility by exact Telegram ID
     # when the live catalog is absent. Never infer it from a display name.
     key, pool = gift_upgrades.pool_for_gift(gift_id)
@@ -3399,6 +3399,28 @@ def _parse_message_card(value: Any) -> dict[str, Any] | None:
             raise invalid()
         return raw
 
+    if isinstance(value, dict) and value.get("kind") == "article":
+        blocks = value.get("blocks")
+        if not isinstance(blocks, list) or not 1 <= len(blocks) <= 128:
+            raise invalid()
+        clean = []
+        total = 0
+        for block in blocks:
+            if not isinstance(block, dict) or block.get("type") not in (
+                    "title", "subtitle", "header", "subheader", "paragraph", "divider"):
+                raise invalid()
+            content = block.get("text", "")
+            if not isinstance(content, str) or len(content) > 16000:
+                raise invalid()
+            total += len(content)
+            if total > 64000:
+                raise invalid()
+            clean.append({"type": block["type"], "text": content})
+        title = next((b["text"].strip()[:300] for b in clean if b["text"].strip()), "")
+        if not title:
+            raise invalid()
+        return {"kind": "article", "title": title, "blocks": clean, "rtl": value.get("rtl") is True}
+
     if not isinstance(value, dict) or value.get("kind") not in ("poll", "checklist"):
         raise invalid()
     kind = value["kind"]
@@ -3416,7 +3438,7 @@ def _parse_message_card(value: Any) -> dict[str, Any] | None:
             raise invalid()
         ids.add(item_id)
         result["items"].append({"id": item_id, "text": text(item.get("text"), 100)})
-    for flag in (("multiple_choice",) if kind == "poll" else ("others_can_complete",)):
+    for flag in (("multiple_choice", "public_voters") if kind == "poll" else ("others_can_complete",)):
         enabled = value.get(flag, False)
         if type(enabled) is not bool:
             raise invalid()
@@ -3453,7 +3475,7 @@ def _message_body_and_entities(payload: dict[str, Any]) -> tuple[str, list[dict[
             raise HTTPException(status_code=400, detail="Некорректный Unicode в тексте")
         units += 2 if codepoint > 0xFFFF else 1
         boundaries.add(units)
-    allowed = {"bold", "italic", "underline", "strike", "spoiler", "code", "pre", "text_url", "url", "mention", "hashtag"}
+    allowed = {"bold", "italic", "underline", "strike", "spoiler", "code", "pre", "text_url", "url", "mention", "hashtag", "custom_emoji"}
     validated = []
     seen = set()
     for entity in entities:
@@ -3462,7 +3484,7 @@ def _message_body_and_entities(payload: dict[str, Any]) -> tuple[str, list[dict[
         kind, offset, length = entity.get("type"), entity.get("offset"), entity.get("length")
         if not isinstance(kind, str) or kind not in allowed:
             raise HTTPException(status_code=400, detail="Тип форматирования не поддерживается")
-        extra = {"language"} if kind == "pre" else {"url"} if kind == "text_url" else set()
+        extra = {"language"} if kind == "pre" else {"url"} if kind == "text_url" else {"document_id"} if kind == "custom_emoji" else set()
         if set(entity) - ({"type", "offset", "length"} | extra):
             raise HTTPException(status_code=400, detail="Некорректные поля форматирования")
         if (isinstance(offset, bool) or not isinstance(offset, int) or isinstance(length, bool)
@@ -3470,7 +3492,12 @@ def _message_body_and_entities(payload: dict[str, Any]) -> tuple[str, list[dict[
                 or offset + length not in boundaries):
             raise HTTPException(status_code=400, detail="Некорректный диапазон форматирования")
         item = {"type": kind, "offset": offset, "length": length}
-        if kind == "pre":
+        if kind == "custom_emoji":
+            doc = entity.get("document_id")
+            if not isinstance(doc, str) or not re.fullmatch(r"[1-9][0-9]{0,18}", doc) or int(doc) >= 2**63:
+                raise HTTPException(400, "Некорректный идентификатор эмодзи")
+            item["document_id"] = doc
+        elif kind == "pre":
             language = entity.get("language", "")
             if not isinstance(language, str) or len(language) > 64 or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in language):
                 raise HTTPException(status_code=400, detail="Некорректный язык блока кода")
@@ -7423,14 +7450,8 @@ def build_messenger_router(
             )
             listing = await cur.fetchone()
             if listing is not None:
-                if int(listing[0]) != uid:
-                    await db.rollback()
-                    raise HTTPException(status_code=409, detail="Активный лот принадлежит другому продавцу")
-                await db.execute(
-                    "UPDATE gift_market_listings SET status='cancelled' "
-                    "WHERE serial_number=? AND seller_telegram_id=? AND status='active'",
-                    (serial, uid),
-                )
+                await db.rollback()
+                raise HTTPException(status_code=409, detail="Сначала снимите подарок с продажи")
             cur = await db.execute(
                 "SELECT 1 FROM gift_collectible_auctions WHERE serial_number=? AND status='active'",
                 (serial,),
@@ -8929,6 +8950,42 @@ def build_messenger_router(
 
     def _gift_provider() -> Any:
         return mtproto_gift_provider() if mtproto_gift_provider else None
+
+    def emoji_provider():
+        provider = _gift_provider()
+        if provider is None:
+            raise HTTPException(503, "Telegram временно недоступен")
+        return provider
+
+    @router.get("/api/telegram/emoji-packs/{name}")
+    async def telegram_emoji_pack(name: str, authorization: str | None = Header(default=None)):
+        await current_user(authorization)
+        if not re.fullmatch(r"[a-zA-Z0-9_]{1,64}", name):
+            raise HTTPException(400, "Некорректное имя набора")
+        return Response(await emoji_provider().public_emoji_pack(name), media_type="application/octet-stream")
+
+    @router.get("/api/telegram/custom-emoji")
+    async def telegram_custom_emoji(ids: str = Query(max_length=2100), authorization: str | None = Header(default=None)):
+        await current_user(authorization)
+        parts = ids.split(",")
+        if len(parts) > 100 or any(not re.fullmatch(r"[0-9]{1,19}", part) or not 0 < int(part) < 2**63 for part in parts):
+            raise HTTPException(400, "Некорректные идентификаторы эмодзи")
+        docs = await emoji_provider().public_emoji_documents([int(part) for part in parts])
+        return {"documents": [base64.b64encode(bytes(doc)).decode("ascii") for doc in docs]}
+
+    @router.get("/api/telegram/custom-emoji/{document_id}/media")
+    async def telegram_custom_emoji_media(document_id: int, authorization: str | None = Header(default=None)):
+        await current_user(authorization)
+        if not 0 < document_id < 2**63:
+            raise HTTPException(400, "Некорректный идентификатор эмодзи")
+        provider = emoji_provider()
+        docs = await provider.public_emoji_documents([document_id])
+        if not docs or docs[0].size > 2 * 1024 * 1024:
+            raise HTTPException(404, "Эмодзи недоступен")
+        data = await provider.client.download_media(docs[0], file=bytes)
+        if not data:
+            raise HTTPException(503, "Не удалось загрузить эмодзи")
+        return Response(data, media_type=docs[0].mime_type)
 
     def _attribute_cached(provider: Any, document_id: int) -> bool:
         getter = getattr(provider, "asset_path", None)
@@ -11831,6 +11888,8 @@ def build_messenger_router(
 
     async def publish_inbox_proposal(db: Any, channel_id: int, owner: int, proposal_id: int,
                                      reader: int, body: str, reward: int, now: int, sponsor: int = 0) -> int:
+        if not await channel_has_right(db, channel_id, owner, 1):
+            raise HTTPException(403, "Нет права публиковать сообщения")
         cur = await db.execute("SELECT COUNT(*) FROM channel_messages WHERE author_telegram_id=? AND created_at>?", (owner, now - 60))
         if (await cur.fetchone())[0] >= CHANNEL_POSTS_PER_MINUTE:
             raise HTTPException(429, "CHANNEL_POST_RATE_LIMIT")
@@ -14212,6 +14271,9 @@ def build_messenger_router(
             raise HTTPException(409, "Нельзя изменить права владельца")
         async with aiosqlite.connect(db_path()) as db:
             await db.execute("BEGIN IMMEDIATE")
+            cur = await db.execute("SELECT 1 FROM channels WHERE id=? AND owner_telegram_id=?", (channel_id, uid))
+            if await cur.fetchone() is None:
+                raise HTTPException(403, "Только владелец может назначать администраторов")
             await require_channel_not_banned(db, channel_id, target_id)
             cur = await db.execute("SELECT 1 FROM accounts WHERE telegram_id=?", (target_id,))
             if not await cur.fetchone():
@@ -14578,6 +14640,8 @@ def build_messenger_router(
         card = json.loads(row[0])
         if card.get("kind") != "poll":
             raise HTTPException(400, "Это не опрос")
+        if not card.get("public_voters"):
+            raise HTTPException(403, "Голосование анонимное")
         cur = await db.execute(
             "SELECT voter,item_id FROM message_card_votes WHERE scope=? AND message_id=? ORDER BY item_id,voter",
             (scope, message_id),
@@ -14950,6 +15014,8 @@ def build_messenger_router(
             if owner is None or row is None:
                 raise HTTPException(404, "Вложение не найдено")
             card = json.loads(row[0])
+            if card["kind"] not in ("poll", "checklist"):
+                raise HTTPException(400, "Недоступно для этого вложения")
             allowed = {item["id"] for item in card["items"]}
 
             def ids(key):
@@ -21374,6 +21440,11 @@ def build_messenger_router(
             (group_id, author, body, media_id, created_at, channel_id, *post[4:]),
         )
         root = int(cur.lastrowid)
+        await db.execute(
+            "INSERT INTO message_cards(scope,message_id,data_json) "
+            "SELECT 'group',?,data_json FROM message_cards WHERE scope='channel' AND message_id=?",
+            (root, post_id),
+        )
         await db.execute(
             "INSERT OR REPLACE INTO channel_post_discussions(channel_id,post_id,group_id,root_message_id) VALUES(?,?,?,?)",
             (channel_id, post_id, group_id, root),

@@ -905,7 +905,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         linearLayout1.addView(typeEditContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         if (currentChat != null) {
-            if (currentChat.megagroup && (info == null || info.can_set_location)) {
+            if (currentChat.megagroup && !org.telegram.tgnet.WaysGramTransport.ENABLED && (info == null || info.can_set_location)) {
                 locationCell = new TextCell(context);
                 locationCell.setBackgroundDrawable(Theme.getSelectorDrawable(true));
                 typeEditContainer.addView(locationCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -948,37 +948,13 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 linkedCell.setBackgroundDrawable(Theme.getSelectorDrawable(true));
                 typeEditContainer.addView(linkedCell, LayoutHelper.createLinear(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 linkedCell.setOnClickListener(v -> {
-                    // В WaysGram группа обсуждений — обычная группа: тап открывает её
-                    // сразу, как кнопка «Обсуждение» в Telegram. Управление (выбрать,
-                    // отвязать, создать) — по долгому нажатию.
-                    if (org.telegram.tgnet.WaysGramTransport.ENABLED) {
-                        if (info != null && info.linked_chat_id != 0) {
-                            if (isChannel) {
-                                WaysGramDiscussions.openGroup(this, currentAccount, chatId, info.linked_chat_id);
-                            } else {
-                                WaysGramDiscussions.openChannel(this, info.linked_chat_id);
-                            }
-                        } else if (isChannel) {
-                            WaysGramDiscussions.settings(this, currentAccount, chatId);
-                        } else if (currentChat.creator) {
-                            WaysGramDiscussions.groupSettings(this, currentAccount, chatId);
-                        }
+                    if (org.telegram.tgnet.WaysGramTransport.ENABLED && !isChannel && info != null && info.linked_chat_id == 0) {
+                        if (currentChat.creator) WaysGramDiscussions.chooseLinkedChannel(this, currentAccount, chatId);
                         return;
                     }
                     ChatLinkActivity fragment = new ChatLinkActivity(chatId);
                     fragment.setInfo(info);
                     presentFragment(fragment);
-                });
-                linkedCell.setOnLongClickListener(v -> {
-                    if (org.telegram.tgnet.WaysGramTransport.ENABLED && isChannel) {
-                        WaysGramDiscussions.settings(this, currentAccount, chatId);
-                        return true;
-                    }
-                    if (org.telegram.tgnet.WaysGramTransport.ENABLED && currentChat.creator && !isChannel) {
-                        WaysGramDiscussions.groupSettings(this, currentAccount, chatId);
-                        return true;
-                    }
-                    return false;
                 });
             }
 
