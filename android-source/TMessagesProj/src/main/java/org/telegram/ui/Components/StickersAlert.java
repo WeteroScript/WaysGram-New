@@ -83,6 +83,7 @@ import org.telegram.tgnet.Vector;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
+import org.telegram.tgnet.WaysGramTransport;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
@@ -593,6 +594,45 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
         return clearsInputField;
     }
 
+    private void showStickerSetLoadError(TLRPC.TL_error error) {
+        if (parentFragment == null) return;
+        int message = !WaysGramTransport.ENABLED || "STICKERSET_INVALID".equals(error.text)
+                ? R.string.AddStickersNotFound : R.string.ErrorOccurred;
+        String shortName = inputStickerSet instanceof TLRPC.TL_inputStickerSetShortName ? inputStickerSet.short_name : null;
+        final android.app.Activity activity = parentFragment.getParentActivity();
+        if (!WaysGramTransport.ENABLED || probablyEmojis || shortName == null
+                || !shortName.matches("[A-Za-z0-9_]{1,64}") || activity == null || activity.isFinishing()) {
+            BulletinFactory.of(parentFragment).createErrorBulletin(LocaleController.getString(message)).show();
+            return;
+        }
+        // Keep the original public link usable if the WaysGram server cannot load the pack.
+        String url = "https://t.me/addstickers/" + shortName;
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity);
+        builder.setMessage(LocaleController.getString(message));
+        builder.setNegativeButton(LocaleController.getString(R.string.Cancel), null);
+        builder.setPositiveButton(LocaleController.getString(R.string.OpenInBrowser), (dialog, which) -> {
+            android.content.Intent view = new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url));
+            view.addCategory(android.content.Intent.CATEGORY_BROWSABLE);
+            // Do not hand the URL back to WaysGram, which would reopen this same dialog.
+            try {
+                activity.startActivity(new android.content.Intent(view).setPackage("org.telegram.messenger"));
+                return;
+            } catch (android.content.ActivityNotFoundException | SecurityException ignored) {
+                // Use the device's web browser when the original Telegram app isn't available.
+            }
+            android.content.Intent browser = new android.content.Intent(android.content.Intent.ACTION_MAIN);
+            browser.addCategory(android.content.Intent.CATEGORY_APP_BROWSER);
+            try {
+                // A selector resolves the default browser independently of the t.me app link.
+                view.setSelector(browser);
+                activity.startActivity(view);
+            } catch (android.content.ActivityNotFoundException | SecurityException e) {
+                BulletinFactory.of(parentFragment).createErrorBulletin(LocaleController.getString(R.string.ErrorOccurred)).show();
+            }
+        });
+        parentFragment.showDialog(builder.create());
+    }
+
     public void loadStickerSet(boolean force) {
         if (inputStickerSet != null) {
             final MediaDataController mediaDataController = MediaDataController.getInstance(currentAccount);
@@ -661,9 +701,7 @@ public class StickersAlert extends BottomSheet implements NotificationCenter.Not
                         adapter.notifyDataSetChanged();
                     } else {
                         dismiss();
-                        if (parentFragment != null) {
-                            BulletinFactory.of(parentFragment).createErrorBulletin(LocaleController.getString(R.string.AddStickersNotFound)).show();
-                        }
+                        showStickerSetLoadError(error);
                     }
                 }));
             } else {

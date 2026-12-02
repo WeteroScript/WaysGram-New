@@ -34,9 +34,12 @@ def register_routes(router, current_user, bot_provider, fetch_sticker, store_doc
         if bot is None:
             raise HTTPException(503, "STICKERSET_UNAVAILABLE")
         try:
-            result = await bot.get_sticker_set(name=name)
-        except TelegramBadRequest:
-            raise HTTPException(404, "STICKERSET_INVALID") from None
+            result = await asyncio.wait_for(bot.get_sticker_set(name=name), timeout=12)
+        except TelegramBadRequest as exc:
+            reason = exc.message.upper()
+            if "STICKERSET_INVALID" in reason or "STICKER SET NOT FOUND" in reason:
+                raise HTTPException(404, "STICKERSET_INVALID") from None
+            raise HTTPException(502, "STICKERSET_UNAVAILABLE") from None
         except Exception:
             raise HTTPException(502, "STICKERSET_UNAVAILABLE") from None
         if result.sticker_type not in ("regular", "custom_emoji"):

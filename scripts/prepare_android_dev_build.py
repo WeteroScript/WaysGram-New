@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -418,9 +419,18 @@ public final class WaysGramGiphyConfig {{
     return bool(api_key)
 
 
+def overlay_sticker_link_error_handler(android_root: Path) -> None:
+    # Preserve the narrow sticker-link fix on top of the extracted Android archive.
+    path = Path("TMessagesProj/src/main/java/org/telegram/ui/Components/StickersAlert.java")
+    source = Path(__file__).resolve().parents[1] / "android-source" / path
+    shutil.copyfile(source, android_root / path)
+
+
 def configure_android_root(android_root: Path) -> None:
     if not (android_root / "gradlew").is_file():
         raise FileNotFoundError(f"Android Gradle wrapper not found in {android_root}")
+
+    overlay_sticker_link_error_handler(android_root)
 
     gradle_properties = android_root / "gradle.properties"
     content = gradle_properties.read_text(encoding="utf-8")
