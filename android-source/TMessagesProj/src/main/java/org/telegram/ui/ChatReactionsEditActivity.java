@@ -65,6 +65,7 @@ public class ChatReactionsEditActivity extends BaseFragment implements Notificat
     public final static int SELECT_TYPE_NONE = 2, SELECT_TYPE_SOME = 1, SELECT_TYPE_ALL = 0;
     int selectedType = -1;
     int startFromType;
+    private boolean reactionsEdited;
     private RadioCell allReactions;
     private RadioCell someReactions;
     private RadioCell disableReactions;
@@ -140,6 +141,7 @@ public class ChatReactionsEditActivity extends BaseFragment implements Notificat
             paidReactionsCell.setTextAndCheck(LocaleController.getString(R.string.ChannelEnablePaidReactions), paidReactionsEnabled, true);
             paidReactionsCell.setBackgroundColor(Theme.getColor(paidReactionsEnabled ? Theme.key_windowBackgroundChecked : Theme.key_windowBackgroundUnchecked));
             paidReactionsCell.setOnClickListener(v -> {
+                reactionsEdited = true;
                 paidReactionsEnabled = !paidReactionsEnabled;
                 paidReactionsCell.setChecked(paidReactionsEnabled);
                 int clr = Theme.getColor(paidReactionsEnabled ? Theme.key_windowBackgroundChecked : Theme.key_windowBackgroundUnchecked);
@@ -269,6 +271,7 @@ public class ChatReactionsEditActivity extends BaseFragment implements Notificat
         listView.setOnItemClickListener((view, position) -> {
             if (position <= (isChannel ? 1 : 2)) return;
 
+            reactionsEdited = true;
             AvailableReactionCell cell = (AvailableReactionCell) view;
             TLRPC.TL_availableReaction react = availableReactions.get(position - (isChannel ? 2 : 3));
             boolean nc = !chatReactions.contains(react.reaction);
@@ -300,6 +303,7 @@ public class ChatReactionsEditActivity extends BaseFragment implements Notificat
         if (selectedType == selectType) {
             return;
         }
+        if (animated) reactionsEdited = true;
         if (enableReactionsCell != null) {
             boolean checked = selectType == SELECT_TYPE_SOME || selectType == SELECT_TYPE_ALL;
             enableReactionsCell.setChecked(checked);
@@ -350,8 +354,10 @@ public class ChatReactionsEditActivity extends BaseFragment implements Notificat
     @Override
     public void onFragmentDestroy() {
         super.onFragmentDestroy();
-        getMessagesController().setChatReactions(chatId, selectedType, chatReactions,
-                isChannel ? paidReactionsEnabled : null);
+        if (reactionsEdited || !org.telegram.tgnet.WaysGramTransport.ENABLED) {
+            getMessagesController().setChatReactions(chatId, selectedType, new ArrayList<>(chatReactions),
+                    isChannel ? paidReactionsEnabled : null);
+        }
         getNotificationCenter().removeObserver(this, NotificationCenter.reactionsDidLoad);
         getNotificationCenter().removeObserver(this, NotificationCenter.dialogDeleted);
     }
@@ -377,7 +383,8 @@ public class ChatReactionsEditActivity extends BaseFragment implements Notificat
                 TLRPC.TL_chatReactionsSome reactionsSome = (TLRPC.TL_chatReactionsSome) info.available_reactions;
                 for (int i = 0; i < reactionsSome.reactions.size(); i++) {
                     if (reactionsSome.reactions.get(i) instanceof TLRPC.TL_reactionEmoji) {
-                        chatReactions.add(((TLRPC.TL_reactionEmoji) reactionsSome.reactions.get(i)).emoticon);
+                        String emoji = ((TLRPC.TL_reactionEmoji) reactionsSome.reactions.get(i)).emoticon;
+                        chatReactions.add(org.telegram.tgnet.WaysGramReactions.canonical(emoji));
                     }
                 }
                 startFromType = SELECT_TYPE_SOME;

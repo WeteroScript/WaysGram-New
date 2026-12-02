@@ -11849,4 +11849,25 @@
     <string name="WgCustomLayerEmpty">Нажмите, чтобы загрузить картинку</string>
     <string name="WgCustomLayerSet">Картинка выбрана</string>
     <string name="WgCustomEmpty">Сохранённых конфигов пока нет. Загрузите картинку и сохраните её как конфиг.</string>
+    <string name="WaysGramMiniGames">Мини-игры</string>
+    <string name="WaysGramTicTacToe">Крестики-нолики</string>
+    <string name="WaysGramGameWaiting">Ждём, пока соперник примет приглашение.</string>
+    <string name="WaysGramGameInvite">Соперник приглашает вас сыграть.</string>
+    <string name="WaysGramGameStakes">Ставка пригласившего: %1$s\nСтавка соперника: %2$s\nПобедитель получает оба подарка. При ничьей каждый сохраняет свой подарок.</string>
+    <string name="WaysGramGameNoWager">Играть без NFT</string>
+    <string name="WaysGramGameWithWager">Выбрать NFT для ставки</string>
+    <string name="WaysGramGameNoEligibleGifts">Нет доступных коллекционных подарков.</string>
+    <string name="WaysGramGameChooseMine">Выберите свой NFT</string>
+    <string name="WaysGramGameChooseOpponent">Выберите NFT соперника</string>
+    <string name="WaysGramGameYourTurn">Ваш ход</string>
+    <string name="WaysGramGameTheirTurn">Ход соперника</string>
+    <string name="WaysGramGameDraw">Ничья. Каждый сохраняет свой подарок.</string>
+    <string name="WaysGramGameWon">Вы победили!</string>
+    <string name="WaysGramGameLost">Соперник победил.</string>
+    <string name="WaysGramGameInvitationEnded">Приглашение закрыто.</string>
+    <string name="WaysGramGameCell">Клетка %1$d %2$s</string>
+    <string name="WaysGramGameUnavailable">Мини-игра временно недоступна.</string>
+    <string name="WgCraftConsumeWarning">Выбранные подарки расходуются даже при неудаче. Если крафт удастся, новый подарок сохранит номер первого.</string>
+    <string name="WgCraftCheckResult">Не удалось подтвердить результат. Проверьте эту попытку ещё раз.</string>
+    <string name="WgCraftUnavailable">Крафт недоступен.</string>
 </resources>

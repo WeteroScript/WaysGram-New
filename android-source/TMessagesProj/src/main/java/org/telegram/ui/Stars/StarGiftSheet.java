@@ -963,6 +963,11 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                 .show();
             return;
         }
+        if (isWaysGramGift()) {
+            openWaysGramCrafting(giftUnique, clear);
+            return;
+        }
+        topView.craftTopView.setWaysGramCrafting(null, null);
         if (clear) {
             topView.craftTopView.setup(currentAccount, giftUnique.gift_id, giftUnique.getDocument(), giftUnique.title);
             if (canCraft()) {
@@ -5379,6 +5384,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     public boolean showCraft() {
+        if (isWaysGramGift()) return canTransferWaysGramGift() && savedStarGift.can_craft_at > 0;
         final TL_stars.TL_starGiftUnique gift = getUniqueGift();
         if (gift == null || gift.crafted) return false;
         if (!isMineWithActions(currentAccount, DialogObject.getPeerDialogId(gift.owner_id))) return false;
@@ -5397,6 +5403,9 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     }
 
     public boolean canCraft() {
+        if (isWaysGramGift()) {
+            return showCraft() && savedStarGift.can_craft_at <= ConnectionsManager.getInstance(currentAccount).getCurrentTime();
+        }
         final TL_stars.TL_starGiftUnique gift = getUniqueGift();
         if (gift == null || gift.crafted) return false;
         if (!isMineWithActions(currentAccount, DialogObject.getPeerDialogId(gift.owner_id))) return false;
@@ -7484,7 +7493,11 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             AndroidUtilities.runOnUIThread(() -> {
                 waysGramPinInFlight = false;
                 if (!TextUtils.equals(token, org.telegram.tgnet.WaysGramApi.getToken(currentAccount))) return;
-                if (error == null) gift.pinned_to_top = pinned;
+                if (error == null) {
+                    gift.pinned_to_top = pinned;
+                    TLRPC.User self = UserConfig.getInstance(currentAccount).getCurrentUser();
+                    if (self != null) MessagesController.getInstance(currentAccount).loadFullUser(self, 0, true);
+                }
                 if (onGiftUpdatedListener != null) onGiftUpdatedListener.run();
                 if (isShowing() && TextUtils.equals(serial, waysGramGiftSerial())) {
                     getBulletinFactory().createSimpleBulletin(pinned && error == null ? R.raw.ic_pin : R.raw.chats_infotip,
@@ -7529,6 +7542,86 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                 }
             });
         });
+    }
+
+    private WaysGramGiftCrafting waysGramCrafting;
+    private boolean loadingWaysGramCrafting;
+
+    private void openWaysGramCrafting(TL_stars.TL_starGiftUnique anchor, boolean clear) {
+        if (!canCraft() || loadingWaysGramCrafting) return;
+        if (!clear && waysGramCrafting != null) {
+            switchPage(PAGE_CRAFTING, true);
+            return;
+        }
+        final CraftTopView view = topView.craftTopView;
+        final WaysGramGiftCrafting session = new WaysGramGiftCrafting(getContext(), currentAccount,
+                resourcesProvider, waysGramGiftSerial(), this::isShowing);
+        waysGramCrafting = session;
+        loadingWaysGramCrafting = true;
+        session.load(() -> {
+            loadingWaysGramCrafting = false;
+            if (waysGramCrafting != session || !isShowing()) return;
+            view.setWaysGramCrafting((gifts, start) -> session.confirm(gifts, () -> {
+                if (currentPage.is(PAGE_CRAFTING) && waysGramCrafting == session) start.run();
+            }), session.inheritanceRates());
+            view.setup(currentAccount, anchor.gift_id, anchor.getDocument(), anchor.title);
+            if (giftsToCraft != null) {
+                giftsToCraft.detach();
+                giftsToCraft = null;
+            }
+            for (TL_stars.SavedStarGift gift : session.initial()) {
+                view.selectGift(gift.gift);
+                session.prepareGift(gift.gift, prepared -> {
+                    if (waysGramCrafting == session && currentPage.is(PAGE_CRAFTING)) {
+                        view.replacePreparedGift(prepared);
+                    }
+                });
+            }
+            view.setOnAddGift((selected, first) -> {
+                if (giftsToCraft == null) {
+                    giftsToCraft = new ResaleGiftsFragment.SelectGiftSheet.State(currentAccount, anchor.gift_id, session.owned());
+                    giftsToCraft.attach();
+                }
+                final HashSet<Long> ids = new HashSet<>();
+                for (CraftTopView.SelectGiftView cell : view.gifts) {
+                    if (cell.getGift() != null) ids.add(cell.getGift().id);
+                }
+                new ResaleGiftsFragment.SelectGiftSheet(getContext(), anchor.title, giftsToCraft)
+                        .without(ids).setWillBeFirst(first)
+                        .setActionText(AndroidUtilities.replaceTags(formatPluralString("GiftCraftSelect", 4 - ids.size())))
+                        .setOnSelect(gift -> {
+                            selected.run(gift);
+                            session.prepareGift(gift, prepared -> {
+                                if (waysGramCrafting == session && currentPage.is(PAGE_CRAFTING)) {
+                                    view.replacePreparedGift(prepared);
+                                }
+                            });
+                        }).show();
+            });
+            view.setOnCraft((gifts, whenDone, onError) -> session.submit(gifts, result -> {
+                if (giftsToCraft != null) {
+                    giftsToCraft.detach();
+                    giftsToCraft = null;
+                }
+                TLRPC.User self = UserConfig.getInstance(currentAccount).getCurrentUser();
+                if (self != null) MessagesController.getInstance(currentAccount).loadFullUser(self, 0, true);
+                if (onGiftUpdatedListener != null) onGiftUpdatedListener.run();
+                if (result == null) {
+                    whenDone.run(null, null);
+                } else {
+                    whenDone.run(result.gift, () -> {
+                        set(result, giftsList);
+                        switchPage(PAGE_INFO, true);
+                        if (fireworksOverlay != null) fireworksOverlay.start(true);
+                    });
+                }
+            }, onError));
+            view.setOnClose(this::onBackPressed);
+            switchPage(PAGE_CRAFTING, true);
+            session.loadModels(Long.toString(anchor.gift_id), variants -> {
+                if (waysGramCrafting == session) view.setPreviewAttributes(variants);
+            });
+        }, () -> loadingWaysGramCrafting = false);
     }
 
     private boolean canTransferWaysGramGift() {
@@ -10583,7 +10676,11 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                     AndroidUtilities.shakeViewSpring(button);
                     return;
                 }
-                playAnimation();
+                if (confirmCraft != null) {
+                    confirmCraft.run(gifts, this::playAnimation);
+                } else {
+                    playAnimation();
+                }
             });
 
             buttonTitle = new AnimatedTextView(context);
@@ -10707,6 +10804,26 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         private TLRPC.Document document;
         private String collectionTitle;
         private ArrayList<TL_stars.StarGiftAttribute> previewAttributes;
+        private Utilities.Callback2<ArrayList<TL_stars.StarGift>, Runnable> confirmCraft;
+        private int[][] waysGramCraftRates;
+
+        public void setWaysGramCrafting(Utilities.Callback2<ArrayList<TL_stars.StarGift>, Runnable> confirm, int[][] rates) {
+            confirmCraft = confirm;
+            waysGramCraftRates = rates;
+            previewAttributes = null;
+        }
+
+        public void replacePreparedGift(TL_stars.StarGift prepared) {
+            if (crafting) return;
+            for (SelectGiftView cell : gifts) {
+                if (cell != null && cell.getGift() != null && cell.getGift().id == prepared.id) {
+                    cell.setGift(prepared, false);
+                    updateCounts(false);
+                    return;
+                }
+            }
+        }
+
         public void setup() {
             setup(currentAccount, giftId, document, collectionTitle);
         }
@@ -10716,6 +10833,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             this.document = document;
             this.collectionTitle = collection;
             this.crafting = false;
+            if (waysGramCraftRates != null) this.crafted = false;
             this.failed = false;
 
             for (int i = 0; i < gifts.length; ++i) {
@@ -10745,35 +10863,42 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
             buttonTitle.setTranslationY(0);
             buttonSubtitle.setAlpha(1.0f);
 
-            final long giftId = gift_id;
-            GiftAuctionController.getInstance(currentAccount).requestAuctionUpgrades(gift_id, attrs -> {
-                if (giftId != gift_id) return;
-                previewAttributes = attrs;
-                variantsButton.animate()
-                    .alpha(attributesTwoLines ? 0.0f : previewAttributes != null ? 1.0f : 0.25f)
-                    .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
-                    .setDuration(420)
-                    .start();
+            if (waysGramCraftRates == null) {
+                GiftAuctionController.getInstance(currentAccount).requestAuctionUpgrades(gift_id, attrs -> {
+                    if (this.giftId != gift_id || waysGramCraftRates != null) return;
+                    setPreviewAttributes(attrs);
+                });
+            }
+        }
 
-                final ArrayList<TL_stars.starGiftAttributeModel> models = new ArrayList<>();
-                for (int i = 0; i < attrs.size(); ++i) {
-                    if (attrs.get(i) instanceof TL_stars.starGiftAttributeModel && !(attrs.get(i).rarity instanceof TL_stars.TL_starGiftAttributeRarity)) {
-                        models.add((TL_stars.starGiftAttributeModel) attrs.get(i));
-                        if (models.size() >= 3) break;
-                    }
+        public void setPreviewAttributes(ArrayList<TL_stars.StarGiftAttribute> attrs) {
+            if (attrs == null || attrs.isEmpty()) return;
+            previewAttributes = attrs;
+            variantsButton.animate()
+                .alpha(attributesTwoLines ? 0.0f : previewAttributes != null ? 1.0f : 0.25f)
+                .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
+                .setDuration(420)
+                .start();
+
+            final ArrayList<TL_stars.starGiftAttributeModel> models = new ArrayList<>();
+            for (int i = 0; i < attrs.size(); ++i) {
+                if (attrs.get(i) instanceof TL_stars.starGiftAttributeModel
+                        && (waysGramCraftRates != null || !(attrs.get(i).rarity instanceof TL_stars.TL_starGiftAttributeRarity))) {
+                    models.add((TL_stars.starGiftAttributeModel) attrs.get(i));
+                    if (models.size() >= 3) break;
                 }
-                final SpannableStringBuilder ssb = new SpannableStringBuilder();
-                for (TL_stars.starGiftAttributeModel model : models) {
-                    ssb.append("x");
-                    ssb.setSpan(new AnimatedEmojiSpan(model.document, variantsButton.getPaint().getFontMetricsInt()), ssb.length() - 1, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    ssb.append(" ");
-                }
-                if (ssb.length() > 0) {
-                    ssb.append(" ");
-                }
-                ssb.append(replaceArrows(getString(R.string.GiftCraftViewAllVariants), false, dp(1), dp(1)));
-                variantsButton.setText(ssb);
-            });
+            }
+            final SpannableStringBuilder ssb = new SpannableStringBuilder();
+            for (TL_stars.starGiftAttributeModel model : models) {
+                ssb.append("x");
+                ssb.setSpan(new AnimatedEmojiSpan(model.document, variantsButton.getPaint().getFontMetricsInt()), ssb.length() - 1, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ssb.append(" ");
+            }
+            if (ssb.length() > 0) {
+                ssb.append(" ");
+            }
+            ssb.append(replaceArrows(getString(R.string.GiftCraftViewAllVariants), false, dp(1), dp(1)));
+            variantsButton.setText(ssb);
         }
 
         private void setupGiftButtons() {
@@ -11013,6 +11138,9 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                 failed = false;
 
                 setup();
+                if (waysGramCraftRates != null) {
+                    for (TL_stars.StarGift gift : gifts) selectGift(gift);
+                }
             });
         }
 
@@ -11164,7 +11292,8 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         }
 
         private void updateAttributeFreq() {
-            final int[][] stargiftsCraftAttributesPermilles = MessagesController.getInstance(currentAccount).stargiftsCraftAttributesPermilles;
+            final int[][] stargiftsCraftAttributesPermilles = waysGramCraftRates != null ? waysGramCraftRates
+                    : MessagesController.getInstance(currentAccount).stargiftsCraftAttributesPermilles;
             final HashMap<Integer, Integer> backdropFreq = new HashMap<>();
             final HashMap<Long, Integer> patternFreq = new HashMap<>();
             final ArrayList<AttributeView> attributes = new ArrayList<>();
@@ -11175,8 +11304,12 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                     final TL_stars.StarGift gift = gifts[j].getGift();
                     final TL_stars.starGiftAttributePattern pattern = findAttribute(gift.attributes, TL_stars.starGiftAttributePattern.class);
                     final TL_stars.starGiftAttributeBackdrop backdrop = findAttribute(gift.attributes, TL_stars.starGiftAttributeBackdrop.class);
-                    backdropFreq.put(backdrop.backdrop_id, backdropFreq.getOrDefault(backdrop.backdrop_id, 0) + 1);
-                    patternFreq.put(pattern.document.id, patternFreq.getOrDefault(pattern.document.id, 0) + 1);
+                    if (backdrop != null) {
+                        backdropFreq.put(backdrop.backdrop_id, backdropFreq.getOrDefault(backdrop.backdrop_id, 0) + 1);
+                    }
+                    if (pattern != null && pattern.document != null) {
+                        patternFreq.put(pattern.document.id, patternFreq.getOrDefault(pattern.document.id, 0) + 1);
+                    }
                 }
             }
             if (backdropFreq.isEmpty()) {
@@ -11200,7 +11333,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                         if (gifts[j] != null && gifts[j].getGift() != null) {
                             final TL_stars.StarGift gift = gifts[j].getGift();
                             final TL_stars.starGiftAttributeBackdrop b = findAttribute(gift.attributes, TL_stars.starGiftAttributeBackdrop.class);
-                            if (b.backdrop_id == backdrop_id) {
+                            if (b != null && b.backdrop_id == backdrop_id) {
                                 backdrop = b;
                                 break;
                             }
@@ -11240,7 +11373,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                         if (gifts[j] != null && gifts[j].getGift() != null) {
                             final TL_stars.StarGift gift = gifts[j].getGift();
                             final TL_stars.starGiftAttributePattern p = findAttribute(gift.attributes, TL_stars.starGiftAttributePattern.class);
-                            if (p != null && p.document.id == pattern_id) {
+                            if (p != null && p.document != null && p.document.id == pattern_id) {
                                 pattern = p;
                                 break;
                             }
@@ -11290,7 +11423,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                     chance += gifts[i].getGift().craft_chance_permille;
                 }
             }
-            return chance;
+            return waysGramCraftRates == null ? chance : Math.min(1000, chance);
         }
 
         public TL_stars.StarGift getFirstGift() {
@@ -11390,9 +11523,10 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                     final TL_stars.starGiftAttributeModel model = findAttribute(starGiftUnique.attributes, TL_stars.starGiftAttributeModel.class);
                     giftBackground.setBackdrop(backdrop);
                     giftBackground.setPattern(pattern);
-                    setGiftImage(giftImage.getImageReceiver(), model.document, 52);
+                    setGiftImage(giftImage.getImageReceiver(), model == null ? gift.gift.getDocument() : model.document, 52);
 
-                    final int btnColor = Theme.adaptHSV(Theme.multAlpha(backdrop.edge_color | 0xFF000000, .88f), -0.05f, -.15f);
+                    final int edgeColor = backdrop == null ? 0xFF376282 : backdrop.edge_color;
+                    final int btnColor = Theme.adaptHSV(Theme.multAlpha(edgeColor | 0xFF000000, .88f), -0.05f, -.15f);
                     chance.setText(percents(gift.gift.craft_chance_permille));
                     chance.setBackground(new RoundRectStrokeDrawable(dp(10), btnColor));
                     closeLayout.setBackground(new RoundRectStrokeDrawable(dp(10), btnColor));

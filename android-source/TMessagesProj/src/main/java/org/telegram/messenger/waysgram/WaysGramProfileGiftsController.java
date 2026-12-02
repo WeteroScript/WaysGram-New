@@ -326,6 +326,7 @@ public final class WaysGramProfileGiftsController {
                 TL_stars.TL_starGiftUnique uniqueGift = new TL_stars.TL_starGiftUnique();
                 uniqueGift.id = uniqueId;
                 uniqueGift.gift_id = telegramGiftId;
+                uniqueGift.craft_chance_permille = item.optInt("craft_chance_permille");
                 uniqueGift.title = giftTitle;
                 uniqueGift.slug = "waysgram://" + serial;
                 uniqueGift.num = collectionNumber > 0 ? collectionNumber : serialNumber;
@@ -346,6 +347,8 @@ public final class WaysGramProfileGiftsController {
                     ownerPeer.user_id = item.optLong("owner_id", UserConfig.getInstance(currentAccount).getClientUserId());
                     uniqueGift.owner_id = ownerPeer;
                 }
+                uniqueGift.crafted = item.optJSONObject("attributes") != null
+                        && item.optJSONObject("attributes").optBoolean("crafted");
                 uniqueGift.flags |= 1; // owner_id is present in the native unique-gift model.
                 TL_stars.starGiftAttributeBackdrop nativeBackdrop =
                         createNativeBackdrop(traits, rarityKey);
@@ -470,6 +473,8 @@ public final class WaysGramProfileGiftsController {
             savedGift.pinned_to_top = isCollectible && optBooleanLike(item, "profile_pinned");
             savedGift.unsaved = optBooleanLike(item, "profile_hidden");
             savedGift.can_upgrade = canUpgrade;
+            savedGift.can_craft_at = (int) Math.min(Integer.MAX_VALUE, item.optLong("can_craft_at"));
+            if (savedGift.can_craft_at > 0) savedGift.flags |= org.telegram.tgnet.TLObject.FLAG_20;
             savedGift.convert_stars = optBooleanLike(item, "sellable") ? sellRefund : 0;
             result.add(savedGift);
         }

@@ -11547,7 +11547,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             avatarDrawable.setInfo(currentAccount, user);
 
             final MessagesController.PeerColor wasPeerColor = peerColor;
-            peerColor = MessagesController.PeerColor.fromCollectible(user.emoji_status);
+            TLRPC.TL_emojiStatusCollectible wornStatus = user.emoji_status instanceof TLRPC.TL_emojiStatusCollectible
+                    ? (TLRPC.TL_emojiStatusCollectible) user.emoji_status : null;
+            TLRPC.TL_emojiStatusCollectible profilePattern = wornStatus != null ? wornStatus
+                    : org.telegram.tgnet.WaysGramProfile.pinnedProfilePattern(currentAccount, user.id);
+            peerColor = MessagesController.PeerColor.fromCollectible(profilePattern);
             if (peerColor == null) {
                 final int colorId = UserObject.getProfileColorId(user);
                 final MessagesController.PeerColors peerColors = MessagesController.getInstance(currentAccount).profilePeerColors;
@@ -11557,16 +11561,15 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 updatedPeerColor();
             }
             if (topView != null) {
-                TLRPC.TL_emojiStatusCollectible status = user.emoji_status instanceof TLRPC.TL_emojiStatusCollectible
-                        ? (TLRPC.TL_emojiStatusCollectible) user.emoji_status : null;
-                if (isWaysGramWornGift(status)) {
-                    TLRPC.Document pattern = org.telegram.tgnet.WaysGramProfile.wornPatternDocument(currentAccount, status.collectible_id);
-                    if (pattern == null && status.pattern_document_id != 0 && status.pattern_document_id != status.document_id) {
-                        pattern = AnimatedEmojiDrawable.findDocument(currentAccount, status.pattern_document_id);
+                if (isWaysGramWornGift(profilePattern)) {
+                    TLRPC.Document pattern = org.telegram.tgnet.WaysGramProfile.wornPatternDocument(currentAccount, profilePattern.collectible_id);
+                    if (pattern == null && profilePattern.pattern_document_id != 0
+                            && profilePattern.pattern_document_id != profilePattern.document_id) {
+                        pattern = AnimatedEmojiDrawable.findDocument(currentAccount, profilePattern.pattern_document_id);
                     }
                     topView.setWaysGramBackgroundPattern(pattern);
                 } else {
-                    topView.setBackgroundEmojiId(UserObject.getProfileEmojiId(user), status != null, true);
+                    topView.setBackgroundEmojiId(UserObject.getProfileEmojiId(user), wornStatus != null, true);
                 }
             }
             if (ratingView != null) {
@@ -12483,7 +12486,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                         editItemVisible = true;
                     }
                 } else {
-                    if (ChatObject.hasAdminRights(chat) || chat.megagroup && ChatObject.canChangeChatInfo(chat)) {
+                    if (org.telegram.tgnet.WaysGramTransport.ENABLED) {
+                        editItemVisible = ChatObject.canChangeChatInfo(chat);
+                    } else if (ChatObject.hasAdminRights(chat) || chat.megagroup && ChatObject.canChangeChatInfo(chat)) {
                         editItemVisible = true;
                     }
                 }

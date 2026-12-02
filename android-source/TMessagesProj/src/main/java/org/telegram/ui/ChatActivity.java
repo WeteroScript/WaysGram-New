@@ -1727,6 +1727,16 @@ public class ChatActivity extends BaseFragment implements
     private static final int waysgram_community_boosts = 80;
     private static final int waysgram_paid_history = 81;
     private static final int waysgram_channel_topics = 82;
+    private static final int waysgram_mini_games = 83;
+    private WaysGramTicTacToe waysGramTicTacToe;
+
+    private boolean canPlayWaysGramGames() {
+        return org.telegram.tgnet.WaysGramTransport.ENABLED && chatMode == 0 && currentChat == null
+                && currentEncryptedChat == null && currentUser != null && !currentUser.bot
+                && !UserObject.isUserSelf(currentUser) && !UserObject.isDeleted(currentUser)
+                && !MessagesController.isSupportUser(currentUser);
+    }
+
 
     private final static int chat_menu_topic_create = 73;
 
@@ -3436,6 +3446,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onFragmentDestroy() {
+        if (waysGramTicTacToe != null) waysGramTicTacToe.pause();
         super.onFragmentDestroy();
         if (messageMetricsView != null) {
             messageMetricsView.finish();
@@ -3838,6 +3849,8 @@ public class ChatActivity extends BaseFragment implements
                     openForward(true);
                 } else if (id == share) {
                     share();
+                } else if (id == waysgram_mini_games) {
+                    if (waysGramTicTacToe != null) waysGramTicTacToe.open();
                 } else if (id == waysgram_group_stories) {
                     if (currentChat != null) WaysGramGroupStories.open(ChatActivity.this, currentAccount, currentChat.id);
                 } else if (id == waysgram_group_identity) {
@@ -4529,6 +4542,10 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
 
+            if (canPlayWaysGramGames()) {
+                headerItem.lazilyAddSubItem(waysgram_mini_games, R.drawable.msg_bot,
+                        LocaleController.getString(R.string.WaysGramMiniGames));
+            }
             if (searchItem != null) {
                 headerItem.lazilyAddSubItem(search, R.drawable.msg_search, LocaleController.getString(R.string.Search));
             }
@@ -24549,7 +24566,7 @@ public class ChatActivity extends BaseFragment implements
                 chatActivityEnterView.checkChannelRights();
                 checkRaiseSensors();
                 updateSecretStatus();
-                if (currentChat.gigagroup) {
+                if (currentChat.gigagroup || org.telegram.tgnet.WaysGramTransport.ENABLED) {
                     updateBottomOverlay();
                 }
             }
@@ -30279,6 +30296,10 @@ public class ChatActivity extends BaseFragment implements
     @Override
     public void onResume() {
         super.onResume();
+        if (canPlayWaysGramGames()) {
+            if (waysGramTicTacToe == null) waysGramTicTacToe = new WaysGramTicTacToe(this, currentAccount, currentUser.id);
+            waysGramTicTacToe.resume();
+        }
         if (org.telegram.tgnet.WaysGramTransport.ENABLED && arguments != null) {
             long pushedTopic = arguments.getLong("waysgram_topic_id", 0);
             if (pushedTopic > 0 && arguments.getLong("chat_id", 0) > 0) {
@@ -30520,6 +30541,7 @@ public class ChatActivity extends BaseFragment implements
 
     @Override
     public void onPause() {
+        if (waysGramTicTacToe != null) waysGramTicTacToe.pause();
         super.onPause();
         scrolling = false;
         if (scrimPopupWindow != null) {

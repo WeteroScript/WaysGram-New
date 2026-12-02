@@ -87,6 +87,10 @@ public class WaysGramChats {
         return account + ":" + tgId;
     }
 
+    public static synchronized void clearAccount(int account) {
+        chatCache.keySet().removeIf(key -> key.startsWith(account + ":"));
+    }
+
     /** Chat rights belong to one WaysGram account; a static id-only cache leaked the owner's
      * creator flag into other sessions on the same device. */
     public static synchronized TLRPC.Chat cachedChat(int account, long tgId) {
@@ -142,7 +146,7 @@ public class WaysGramChats {
                 org.telegram.messenger.MessagesController controller =
                         org.telegram.messenger.MessagesController.getInstance(account);
                 if (updated != null) {
-                    controller.putChat(updated, true);
+                    controller.putChat(updated, false);
                 }
                 controller.loadFullChat(tgId, 0, true);
                 org.telegram.messenger.NotificationCenter.getInstance(account)
@@ -1636,11 +1640,11 @@ public class WaysGramChats {
 
     /** setChatAvailableReactions: включение, лимит и список эмодзи для канала. */
     public static TLRPC.TL_updates setAvailableReactions(int account, TLRPC.TL_messages_setChatAvailableReactions req, long selfId) throws WaysGramApi.ApiException {
-        if (!(req.peer instanceof TLRPC.TL_inputPeerChannel)) {
+        if (!(req.peer instanceof TLRPC.TL_inputPeerChannel) && !(req.peer instanceof TLRPC.TL_inputPeerChat)) {
             throw new WaysGramApi.ApiException(400, "METHOD_NOT_SUPPORTED");
         }
         boolean group = WaysGramChats.isGroup(req.peer);
-        long peerTgId = ((TLRPC.TL_inputPeerChannel) req.peer).channel_id;
+        long peerTgId = req.peer instanceof TLRPC.TL_inputPeerChat ? req.peer.chat_id : req.peer.channel_id;
         long channelId = group ? peerTgId : channelServer(peerTgId);
         JSONObject body = new JSONObject();
         try {
@@ -2051,6 +2055,9 @@ public class WaysGramChats {
     public static TLRPC.TL_updates removeUser(int account, long chatId, long userId, long selfId) throws WaysGramApi.ApiException {
         WaysGramApi.delete(account, "/api/groups/" + chatId + "/members/" + userId);
         if (userId == selfId) {
+            synchronized (WaysGramChats.class) {
+                chatCache.remove(cacheKey(account, chatId));
+            }
             TLRPC.TL_updates updates = new TLRPC.TL_updates();
             updates.date = (int) (System.currentTimeMillis() / 1000);
             return updates;
