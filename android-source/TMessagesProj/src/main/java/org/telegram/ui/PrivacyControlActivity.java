@@ -716,11 +716,18 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 Bundle args = new Bundle();
                 args.putBoolean(position == neverShareRow ? "isNeverShare" : "isAlwaysShare", true);
                 args.putInt("chatAddType", rulesType != PRIVACY_RULES_TYPE_LASTSEEN ? 1 : 0);
+                final boolean giftUsersOnly = org.telegram.tgnet.WaysGramTransport.ENABLED
+                        && rulesType == PRIVACY_RULES_TYPE_GIFTS;
+                args.putBoolean("privacyUsersOnly", giftUsersOnly);
+                if (giftUsersOnly) {
+                    createFromArray = new ArrayList<>(createFromArray);
+                    createFromArray.removeIf(id -> id <= 0);
+                }
                 if (position == alwaysShareRow && rulesType == PRIVACY_RULES_TYPE_INVITE) {
                     args.putBoolean("allowPremium", true);
                 }
                 final boolean allowMiniapps;
-                if (rulesType == PRIVACY_RULES_TYPE_GIFTS) {
+                if (rulesType == PRIVACY_RULES_TYPE_GIFTS && !giftUsersOnly) {
                     if (currentType == TYPE_NOBODY) {
                         allowMiniapps = (position == alwaysShareRow);
                     } else if (currentType == TYPE_CONTACTS) {
@@ -1736,8 +1743,10 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             giftTypeLimitedRow = rowCount++;
             giftTypeUnlimitedRow = rowCount++;
             giftTypeUniqueRow = rowCount++;
-            giftTypeChannelsRow = rowCount++;
-            giftTypePremiumRow = rowCount++;
+            if (!org.telegram.tgnet.WaysGramTransport.ENABLED) {
+                giftTypeChannelsRow = rowCount++;
+                giftTypePremiumRow = rowCount++;
+            }
             giftTypesInfoRow = rowCount++;
         }
 

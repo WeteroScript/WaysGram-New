@@ -107,11 +107,11 @@ class PaidMessagesChecks(unittest.TestCase):
     def test_group_paid_messages_are_confirmed_and_carried_for_text_media_and_albums(self):
         transport = self.source("tgnet/WaysGramTransport.java")
         for marker in (
-            "private static boolean groupPaidMessageRequest(TLObject request)",
+            "private static boolean paidChatMessageRequest(TLObject request)",
             "request instanceof TLRPC.TL_messages_sendMessage",
             "request instanceof TLRPC.TL_messages_sendMedia",
             "request instanceof TLRPC.TL_messages_sendMultiMedia",
-            "private static void confirmPaidGroupMessage(",
+            "private static void confirmPaidChatMessage(",
             '"GROUP_MESSAGE_FEE_REQUIRED".equals(code)',
             "result = handle(account, request, token, fee);",
             "approvedPaidFee,\n                    sendAsIdentity(send.send_as, send.peer));",
@@ -119,7 +119,7 @@ class PaidMessagesChecks(unittest.TestCase):
         ):
             self.assertIn(marker, transport, marker)
         self.assertIn("WaysGramChats.send(account, peer, text, randomId, mediaId, replyTo, selfId,", transport)
-        self.assertIn("paidMessageRequest = directText || groupPaidRequest", transport)
+        self.assertIn("paidMessageRequest = directText || paidChatMessageRequest(request)", transport)
         self.assertIn("paidTextPrefs().edit().putInt(slot, fee)", transport)
 
         chats = self.source("tgnet/WaysGramChats.java")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from uuid import UUID
 
@@ -16,10 +17,14 @@ WINNING_LINES = (
 )
 PATH = "/api/minigames/tic-tac-toe/{peer_id}"
 
-AVAILABLE_GIFTS = """
-    SELECT g.serial_number, g.gift_name, g.attributes_json, g.upgrade_level,
+GIFT_FIELDS = """
+    SELECT g.id, g.serial_number, g.gift_name, g.attributes_json, g.upgrade_level,
+           g.telegram_gift_id, g.gift_emoji, g.owner_telegram_id AS owner_id, g.acquired_at,
            (SELECT unique_num FROM gift_unique_numbers WHERE serial_number=g.serial_number) AS unique_num
     FROM user_gifts g
+"""
+
+AVAILABLE_GIFTS = GIFT_FIELDS + """
     WHERE g.owner_telegram_id=?
       AND NOT EXISTS (SELECT 1 FROM gift_market_listings l WHERE
                      l.serial_number=g.serial_number AND l.status='active')
@@ -84,13 +89,36 @@ async def expire(db, now: int) -> None:
         WHERE game_id IN (SELECT id FROM mini_games WHERE status='draw' AND deadline<=?)""", (now,))
 
 
-def public(row):
+def gift_card(row):
+    card = dict(row)
+    try:
+        attributes = json.loads(card.pop("attributes_json") or "{}")
+    except (TypeError, ValueError):
+        attributes = {}
+    traits = attributes.get("collectible_traits") if isinstance(attributes, dict) else None
+    if isinstance(traits, dict):
+        card["attributes"] = {"collectible_traits": {
+            key: traits[key] for key in ("model", "pattern", "symbol", "backdrop", "rarity") if key in traits
+        }}
+    card["title"] = (f"{row['gift_name']} #{row['unique_num']}" if row["unique_num"] else
+                     f"{row['gift_name']} ({row['serial_number']})")
+    return card
+
+
+async def public(db, row):
     if row is None:
         return None
-    return {key: row[key] for key in (
+    game = {key: row[key] for key in (
         "id", "inviter", "invitee", "inviter_gift", "invitee_gift",
         "inviter_gift_title", "invitee_gift_title", "board", "status", "turn", "winner", "deadline", "version",
     )}
+    if row["inviter_gift"] is not None and row["status"] in ("pending", "active", "won", "draw"):
+        async with db.execute(GIFT_FIELDS + " WHERE g.serial_number IN (?,?)",
+                              (row["inviter_gift"], row["invitee_gift"])) as cursor:
+            cards = {gift["serial_number"]: gift_card(gift) for gift in await cursor.fetchall()}
+        for side in ("inviter", "invitee"):
+            game[f"{side}_gift_card"] = cards.get(row[f"{side}_gift"])
+    return game
 
 
 async def lookup(db, uid: int, peer: int, game_id: str | None = None):
@@ -151,7 +179,7 @@ def register_routes(router, db_path, current_user, is_collectible, is_service_ac
                 await expire(db, now)
                 row = await lookup(db, uid, peer_id)
                 await db.commit()
-            return {"game": public(row)}
+            return {"game": await public(db, row)}
 
     @router.get(PATH + "/stakes")
     async def get_stakes(peer_id: int, authorization: str | None = Header(default=None)):
@@ -167,9 +195,7 @@ def register_routes(router, db_path, current_user, is_collectible, is_service_ac
                     (owner,),
                 )
                 result[side] = [
-                    {"serial_number": row["serial_number"],
-                     "title": f"{row['gift_name']} #{row['unique_num']}" if row["unique_num"] else
-                              f"{row['gift_name']} ({row['serial_number']})"}
+                    gift_card(row)
                     for row in await cur.fetchall()
                     if is_collectible(row["upgrade_level"], row["attributes_json"])
                 ]
@@ -197,7 +223,7 @@ def register_routes(router, db_path, current_user, is_collectible, is_service_ac
             previous = await lookup(db, uid, peer_id, game_id)
             if previous is not None and (previous["inviter"], previous["inviter_gift"], previous["invitee_gift"]) == (uid, mine, theirs):
                 await db.commit()
-                return {"game": public(previous)}
+                return {"game": await public(db, previous)}
             cur = await db.execute("SELECT 1 FROM mini_games WHERE id=?", (game_id,))
             if await cur.fetchone():
                 raise HTTPException(409, "Приглашение уже существует")
@@ -212,7 +238,7 @@ def register_routes(router, db_path, current_user, is_collectible, is_service_ac
                 VALUES(?,?,?,?,?,?)""", (game_id, uid, peer_id, mine, theirs, now + TURN_SECONDS))
             row = await lookup(db, uid, peer_id, game_id)
             await db.commit()
-            return {"game": public(row)}
+            return {"game": await public(db, row)}
 
     @router.post(PATH + "/{game_id}")
     async def play(peer_id: int, game_id: str, payload: dict, authorization: str | None = Header(default=None)):
@@ -232,7 +258,7 @@ def register_routes(router, db_path, current_user, is_collectible, is_service_ac
             status = row["status"]
             if status not in ("pending", "active") or row["version"] != payload["version"]:
                 await db.commit()
-                return {"game": public(row)}
+                return {"game": await public(db, row)}
             if action == "cancel" and status == "pending":
                 await db.execute("UPDATE mini_games SET status='cancelled',version=version+1 WHERE id=?", (game_id,))
             elif action == "accept" and status == "pending" and uid == row["invitee"]:
@@ -251,7 +277,7 @@ def register_routes(router, db_path, current_user, is_collectible, is_service_ac
                 raise HTTPException(409, "Действие недоступно")
             updated = await lookup(db, uid, peer_id, game_id)
             await db.commit()
-            return {"game": public(updated)}
+            return {"game": await public(db, updated)}
 
 
 async def move(db, row, uid: int, peer: int, cell, now: int, apply_gift_autosave) -> None:

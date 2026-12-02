@@ -205,13 +205,11 @@ public class WaysGramMessages {
         JSONArray selected = new JSONArray();
         java.util.HashSet<String> seen = new java.util.HashSet<>();
         for (TLRPC.Reaction value : req.reaction) {
-            if (!(value instanceof TLRPC.TL_reactionEmoji)) throw new WaysGramApi.ApiException(400, "REACTION_NOT_SUPPORTED");
-            // Always send the catalog spelling: the server compares emoji identity
-            // (U+FE0F and skin tones ignored) and stores its own canonical form.
-            String emoji = WaysGramReactions.canonical(((TLRPC.TL_reactionEmoji) value).emoticon);
-            if (!WaysGramReactions.contains(emoji) || !seen.add(emoji))
+            String key = WaysGramMapper.wireReaction(value);
+            if (WaysGramMapper.readWireReaction(key) == null || !seen.add(key)) {
                 throw new WaysGramApi.ApiException(400, "REACTION_NOT_SUPPORTED");
-            selected.put(emoji);
+            }
+            selected.put(key);
         }
         String path;
         JSONObject body = new JSONObject();
@@ -442,11 +440,11 @@ public class WaysGramMessages {
 
     public static TLObject sendAlbum(int account, TLRPC.TL_messages_sendMultiMedia req, long selfId,
                                      Integer approvedPaidFee) throws WaysGramApi.ApiException {
-        boolean groupPeer = req != null && WaysGramChats.isGroup(req.peer);
+        boolean paidPeer = req != null && (WaysGramChats.isGroup(req.peer) || req.peer instanceof TLRPC.TL_inputPeerUser);
         if (req == null || req.peer == null || req.multi_media.isEmpty() || req.multi_media.size() > 10
                 || req.schedule_date != 0 || req.noforwards || req.send_as != null
                 || req.quick_reply_shortcut != null || req.effect != 0
-                || req.allow_paid_stars != 0 && !groupPeer || approvedPaidFee != null && !groupPeer) {
+                || req.allow_paid_stars != 0 && !paidPeer || approvedPaidFee != null && !paidPeer) {
             throw new WaysGramApi.ApiException(400, "ALBUM_NOT_SUPPORTED");
         }
         String scope = forwardScope(req.peer);

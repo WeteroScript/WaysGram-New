@@ -11870,4 +11870,15 @@
     <string name="WgCraftConsumeWarning">Выбранные подарки расходуются даже при неудаче. Если крафт удастся, новый подарок сохранит номер первого.</string>
     <string name="WgCraftCheckResult">Не удалось подтвердить результат. Проверьте эту попытку ещё раз.</string>
     <string name="WgCraftUnavailable">Крафт недоступен.</string>
+    <string name="WgTransactionOther">Операция с балансом</string>
+    <string name="WgTransactionGiftPurchase">Покупка подарка</string>
+    <string name="WgTransactionGiftSale">Продажа подарка</string>
+    <string name="WgTransactionGiftUpgrade">Улучшение подарка</string>
+    <string name="WgTransactionAuctionBid">Ставка на аукционе</string>
+    <string name="WgTransactionRefund">Возврат</string>
+    <string name="WgTransactionPaidMessage">Платное сообщение</string>
+    <string name="WgTransactionPaidReaction">Платная реакция</string>
+    <string name="WgTransactionPaidMedia">Платное медиа</string>
+    <string name="WgTransactionSubscription">Подписка на канал</string>
+    <string name="WgTransactionSponsoredPost">Рекламная публикация</string>
 </resources>

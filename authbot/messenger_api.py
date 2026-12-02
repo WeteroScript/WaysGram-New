@@ -3445,7 +3445,7 @@ def _parse_message_card(value: Any) -> dict[str, Any] | None:
             raise invalid()
         ids.add(item_id)
         result["items"].append({"id": item_id, "text": text(item.get("text"), 100)})
-    for flag in (("multiple_choice", "public_voters") if kind == "poll" else ("others_can_complete",)):
+    for flag in (("multiple_choice", "public_voters", "revoting_disabled") if kind == "poll" else ("others_can_complete",)):
         enabled = value.get(flag, False)
         if type(enabled) is not bool:
             raise invalid()
@@ -15088,6 +15088,14 @@ def build_messenger_router(
                 choices = ids("votes")
                 if len(choices) > 1 and not card["multiple_choice"]:
                     raise HTTPException(400, "Выберите один вариант")
+                if card.get("revoting_disabled"):
+                    cursor = await db.execute(
+                        "SELECT item_id FROM message_card_votes WHERE scope=? AND message_id=? AND voter=?",
+                        (scope, message_id, uid),
+                    )
+                    previous = {row[0] for row in await cursor.fetchall()}
+                    if previous and choices != previous:
+                        raise HTTPException(409, "В этом опросе нельзя изменить голос")
                 await db.execute("DELETE FROM message_card_votes WHERE scope=? AND message_id=? AND voter=?", (scope, message_id, uid))
                 await db.executemany("INSERT INTO message_card_votes VALUES(?,?,?,?)", [(scope, message_id, uid, c) for c in choices])
             elif card["kind"] == "checklist" and ("completed" in payload or "incompleted" in payload):
@@ -15118,10 +15126,7 @@ def build_messenger_router(
         settings = await cur.fetchone()
         if not settings or sender in json.loads(settings[1]):
             return 0
-        cur = await db.execute("""SELECT 1 FROM contacts WHERE owner_telegram_id=? AND contact_telegram_id=?
-            UNION ALL SELECT 1 FROM messages WHERE sender_telegram_id=? AND recipient_telegram_id=? LIMIT 1""",
-            (recipient, sender, recipient, sender))
-        return 0 if await cur.fetchone() else int(settings[0])
+        return int(settings[0])
 
     async def paid_messages_allow(db: Any, uid: int) -> list[int]:
         """Список тех, с кого плата за ЛС не берётся (ключ приватности «paid-messages»)."""
@@ -15880,20 +15885,30 @@ def build_messenger_router(
                     detail="Превышен лимит отправки сообщений для медиаальбома",
                 )
 
+            fee_each = await dm_message_fee(db, uid, recipient_id)
+            total_fee = fee_each * len(checked_media)
+            if fee_each or "approved_fee_stars" in payload:
+                approved = payload.get("approved_fee_stars")
+                if type(approved) is not int or approved != total_fee:
+                    raise HTTPException(402, {"code": "MESSAGE_FEE_REQUIRED", "stars": total_fee})
+                if descriptor is None:
+                    raise HTTPException(400, "MESSAGE_FEE_IDEMPOTENCY_REQUIRED")
+
             for index, (media_id, media_fields) in enumerate(checked_media):
                 item_body = captions[index]
-                await require_free_dm(db, uid, recipient_id)
                 cur = await db.execute(
                     """INSERT INTO messages
                        (sender_telegram_id,recipient_telegram_id,body,media_id,reply_to_id,
-                        media_album_id,media_album_index,media_album_count,created_at)
-                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                        media_album_id,media_album_index,media_album_count,paid_message_stars,created_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
                     (
                         uid, recipient_id, item_body, media_id, reply_to_id,
-                        album_id, index, len(checked_media), now,
+                        album_id, index, len(checked_media), fee_each, now,
                     ),
                 )
                 message_id = int(cur.lastrowid)
+                if fee_each:
+                    await charge_dm_fee(db, uid, recipient_id, fee_each, message_id, now)
                 if quote is not None:
                     await db.execute("UPDATE messages SET quote_json=? WHERE id=?",
                                      (json.dumps(quote, ensure_ascii=True, separators=(",", ":")), message_id))
@@ -15917,6 +15932,7 @@ def build_messenger_router(
                     "media_album_id": album_id,
                     "media_album_index": index,
                     "media_album_count": len(checked_media),
+                    "paid_message_stars": fee_each,
                     **media_fields,
                     "created_at": now,
                 })
@@ -17456,6 +17472,23 @@ def build_messenger_router(
             raise HTTPException(status_code=400, detail="Текст сообщения не может быть пустым")
         return _message_body(value)
 
+    async def require_reaction_choices(db: Any, scope: str, chat_id: int, choices: set[str]) -> None:
+        if scope == "dm" or not choices:
+            return
+        table = "chat_groups" if scope == "group" else "channels"
+        cursor = await db.execute(
+            f"SELECT reactions_enabled,available_reactions FROM {table} WHERE id=?", (chat_id,),
+        )
+        row = await cursor.fetchone()
+        if row is None or not row[0]:
+            raise HTTPException(403, "REACTIONS_DISABLED")
+        try:
+            configured = json.loads(row[1] or "[]")
+        except (ValueError, TypeError):
+            configured = []
+        if configured and not choices.issubset({_reaction_key(value) for value in configured if isinstance(value, str)}):
+            raise HTTPException(403, "REACTION_NOT_ALLOWED")
+
     async def toggle_message_reaction(
         scope: str,
         chat_id: int,
@@ -17531,6 +17564,7 @@ def build_messenger_router(
                 )
                 status = "removed"
             else:
+                await require_reaction_choices(db, scope, chat_id, {reaction_key})
                 cur = await db.execute(
                     """SELECT COUNT(*) FROM message_reactions
                        WHERE scope=? AND chat_id=? AND message_id=? AND user_telegram_id=?""",
@@ -17596,6 +17630,11 @@ def build_messenger_router(
         # The palette of every client is written without U+FE0F, so the identity of
         # a reaction is its key, not the exact spelling that arrived.
         requested_keys = [_reaction_key(value) for value in requested]
+        custom_ids = {
+            int(key[7:]) for key in requested_keys
+            if extended and re.fullmatch(r"custom:[1-9][0-9]{0,18}", key) and int(key[7:]) < 2**63
+        }
+        allowed.update({f"custom:{document_id}": f"custom:{document_id}" for document_id in custom_ids})
         if any(key not in allowed for key in requested_keys) or len(set(requested_keys)) != len(requested_keys):
             raise HTTPException(status_code=400, detail="Недопустимый набор реакций")
         requested = [allowed[key] for key in requested_keys]
@@ -17604,6 +17643,14 @@ def build_messenger_router(
                                or not 0 < peer_id <= 9223372036854775807)
         ) or (scope != "dm" and not 0 < chat_id <= 9223372036854775807):
             raise HTTPException(status_code=400, detail="Некорректные параметры сообщения")
+        if custom_ids:
+            provider = emoji_provider()
+            try:
+                documents = await asyncio.wait_for(provider.public_emoji_documents(sorted(custom_ids)), timeout=10)
+            except Exception as error:
+                raise HTTPException(502, "Не удалось проверить эмодзи Telegram") from error
+            if {doc.id for doc in documents} != custom_ids:
+                raise HTTPException(400, "Недопустимый набор реакций")
         async with aiosqlite.connect(db_path()) as db:
             await db.execute("BEGIN IMMEDIATE")
             event_a = event_b = 0
@@ -17662,6 +17709,8 @@ def build_messenger_router(
             if not extended and any(_reaction_key(value) not in basic for value in previous):
                 raise HTTPException(status_code=409, detail="Обновите приложение для изменения расширенных реакций")
             desired = set(requested)
+            additions = {_reaction_key(value) for value in desired} - {_reaction_key(value) for value in previous}
+            await require_reaction_choices(db, scope, chat_id, additions)
             changed = previous != desired
             recent_reactions: list[dict[str, Any]] = []
             if changed:

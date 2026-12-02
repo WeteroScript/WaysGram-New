@@ -39,6 +39,16 @@ def test_group_reactions_toggle_is_stored(env) -> None:
             stored = await client.get(f"/api/groups/{gid}", headers=member)
             assert stored.json()["available_reactions"] == ["👍", "🔥", "❤️"], stored.text
             assert stored.json()["reactions_limit"] == 3, stored.text
+
+            message = await client.post(f"/api/groups/{gid}/messages", headers=owner, json={"body": "Test"})
+            reaction_url = f"/api/groups/{gid}/messages/{message.json()['id']}/reactions"
+            assert (await client.put(reaction_url, headers=member, json={"reactions": ["❤"]})).status_code == 200
+            assert (await client.put(reaction_url + "/v2", headers=member, json={"reactions": ["👎"]})).status_code == 403
+            assert (await client.post(reaction_url, headers=member, json={"reaction": "😂"})).status_code == 403
+            assert (await client.put(f"/api/groups/{gid}/reactions-settings", headers=owner,
+                                     json={"enabled": False})).status_code == 200
+            assert (await client.put(reaction_url + "/v2", headers=member, json={"reactions": ["🔥"]})).status_code == 403
+            assert (await client.put(reaction_url + "/v2", headers=member, json={"reactions": []})).status_code == 200
     run(scenario())
 
 

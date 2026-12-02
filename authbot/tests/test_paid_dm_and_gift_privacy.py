@@ -44,10 +44,10 @@ def test_paid_dm_blocks_scheduled_live_location_and_when_online(env) -> None:
             )
             assert live.status_code == 402
 
-            # После добавления в контакты получателя и его ответа переписка свободна.
             assert (await client.post("/api/contacts", headers=headers(102), json={"user_id": 101})).status_code in (200, 201)
-            allowed = await client.post("/api/messages", headers=headers(101), json={"recipient_id": 102, "body": "hi"})
-            assert allowed.status_code == 201
+            assert (await client.post("/api/messages", headers=headers(102), json={"recipient_id": 101, "body": "reply"})).status_code == 201
+            still_paid = await client.post("/api/messages", headers=headers(101), json={"recipient_id": 102, "body": "hi"})
+            assert still_paid.status_code == 402
 
     run(scenario())
 
@@ -88,6 +88,16 @@ def test_paid_dm_message_carries_the_amount_for_the_chat_banner(env) -> None:
                 json={"recipient_id": 101, "body": "Спасибо"},
             )
             assert free.status_code == 201 and free.json()["paid_message_stars"] == 0
+
+            second_headers = {**headers(101), "Idempotency-Key": "paid-dm-banner-0003"}
+            second_body = {"recipient_id": 102, "body": "Ещё одно сообщение", "approved_fee_stars": 5}
+            second = await client.post("/api/messages", headers=second_headers, json=second_body)
+            assert second.status_code == 201 and second.json()["paid_message_stars"] == 5
+            retry = await client.post("/api/messages", headers=second_headers, json=second_body)
+            assert retry.json()["id"] == second.json()["id"]
+            async with aiosqlite.connect(path) as db:
+                cursor = await db.execute("SELECT stars FROM accounts WHERE telegram_id=101")
+                assert (await cursor.fetchone())[0] == 40
 
     run(scenario())
 

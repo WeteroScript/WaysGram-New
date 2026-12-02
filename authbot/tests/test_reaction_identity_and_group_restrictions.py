@@ -15,6 +15,7 @@ import asyncio
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -114,6 +115,43 @@ def test_basic_reaction_without_variation_selector_is_accepted(api) -> None:
             toned = await client.put(endpoint, headers=headers(98001), json={**payload, "reactions": ["👍🏽"]})
             assert toned.status_code == 200, toned.text
             assert toned.json()["my_reactions"] == ["👍"]
+
+    run(scenario())
+
+
+def test_imported_custom_reaction_survives_history_reload(api) -> None:
+    class EmojiProvider:
+        async def public_emoji_documents(self, ids):
+            return [SimpleNamespace(id=123456789)] if 123456789 in ids else []
+
+    path, store, _app = api
+    account(api, 98001, "custom_owner")
+    account(api, 98002, "custom_peer")
+    app = FastAPI()
+    app.include_router(build_messenger_router(path, store, FakeBot, bot_module.account_is_banned,
+                                              mtproto_gift_provider=EmojiProvider))
+
+    async def scenario():
+        async with await client_for(app) as client:
+            owner, peer = headers(98001), headers(98002)
+            sent = await client.post("/api/messages", headers=owner,
+                                     json={"recipient_id": 98002, "body": "Custom reaction"})
+            message_id = sent.json()["id"]
+            endpoint = f"/api/messages/{message_id}/reactions/v2"
+            reaction = "custom:123456789"
+            response = await client.put(endpoint, headers=owner, json={"peer_id": 98002, "reactions": [reaction]})
+            assert response.status_code == 200, response.text
+            assert response.json()["my_reactions"] == [reaction]
+            for user, other, mine in ((owner, 98002, [reaction]), (peer, 98001, [])):
+                history = await client.get(f"/api/messages?with={other}", headers=user)
+                message = next(item for item in history.json()["messages"] if item["id"] == message_id)
+                assert message["my_reactions"] == mine
+                assert reaction in message["reaction_summary"]
+            missing = await client.put(endpoint, headers=owner,
+                                       json={"peer_id": 98002, "reactions": ["custom:987654321"]})
+            assert missing.status_code == 400
+            removed = await client.put(endpoint, headers=owner, json={"peer_id": 98002, "reactions": []})
+            assert removed.status_code == 200 and removed.json()["reactions"] == []
 
     run(scenario())
 

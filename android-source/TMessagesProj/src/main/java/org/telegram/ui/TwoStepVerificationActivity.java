@@ -142,6 +142,16 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         void didEnterPassword(TLRPC.InputCheckPasswordSRP password);
     }
 
+    private java.util.function.Consumer<Boolean> waysGramPasswordAction;
+
+    void setWaysGramPasswordAction(java.util.function.Consumer<Boolean> action) {
+        TL_account.TL_password password = new TL_account.TL_password();
+        password.has_password = true;
+        currentPassword = password;
+        passwordEntered = true;
+        waysGramPasswordAction = action;
+    }
+
     public TwoStepVerificationActivity() {
         super();
 
@@ -168,7 +178,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     @Override
     public boolean onFragmentCreate() {
         super.onFragmentCreate();
-        if (!preloaded) preload(null);
+        if (!preloaded && waysGramPasswordAction == null) preload(null);
         updateRows();
         NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.twoStepPasswordChanged);
         return true;
@@ -369,7 +379,9 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         listView.setAdapter(listAdapter = new ListAdapter(context));
         listView.setOnItemClickListener((view, position) -> {
-            if (position == setPasswordRow || position == changePasswordRow) {
+            if (position == changePasswordRow && waysGramPasswordAction != null) {
+                waysGramPasswordAction.accept(false);
+            } else if (position == setPasswordRow || position == changePasswordRow) {
                 TwoStepVerificationSetupActivity fragment = new TwoStepVerificationSetupActivity(currentAccount, TwoStepVerificationSetupActivity.TYPE_CREATE_PASSWORD_STEP_1, currentPassword);
                 fragment.addFragmentToClose(this);
                 fragment.setCurrentPasswordParams(currentPasswordHash, currentSecretId, currentSecret, false);
@@ -391,7 +403,10 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
 
                 builder.setMessage(text);
                 builder.setTitle(title);
-                builder.setPositiveButton(buttonText, (dialogInterface, i) -> clearPassword());
+                builder.setPositiveButton(buttonText, (dialogInterface, i) -> {
+                    if (waysGramPasswordAction != null) waysGramPasswordAction.accept(true);
+                    else clearPassword();
+                });
                 builder.setNegativeButton(getString(R.string.Cancel), null);
                 AlertDialog alertDialog = builder.create();
                 showDialog(alertDialog);
@@ -635,7 +650,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
 
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.twoStepPasswordChanged) {
+        if (waysGramPasswordAction == null && id == NotificationCenter.twoStepPasswordChanged) {
             if (args != null && args.length > 0 && args[0] != null) {
                 currentPasswordHash = (byte[]) args[0];
             }
@@ -772,11 +787,13 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
             if (currentPassword.has_password) {
                 changePasswordRow = rowCount++;
                 turnPasswordOffRow = rowCount++;
-                emailRow = rowCount;
-                if (currentPassword.has_recovery) {
-                    changeRecoveryEmailRow = rowCount++;
-                } else {
-                    setRecoveryEmailRow = rowCount++;
+                if (waysGramPasswordAction == null) {
+                    emailRow = rowCount;
+                    if (currentPassword.has_recovery) {
+                        changeRecoveryEmailRow = rowCount++;
+                    } else {
+                        setRecoveryEmailRow = rowCount++;
+                    }
                 }
                 passwordEnabledDetailRow = rowCount++;
             } else {

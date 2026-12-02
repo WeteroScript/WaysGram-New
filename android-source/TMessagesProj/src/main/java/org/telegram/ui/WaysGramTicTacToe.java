@@ -1,10 +1,13 @@
 package org.telegram.ui;
 
-import android.app.Dialog;
 import android.content.Context;
 import android.text.TextUtils;
 import android.view.Gravity;
-import android.widget.Button;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.GridLayout;
 
 import org.json.JSONArray;
@@ -14,9 +17,16 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
+import org.telegram.messenger.waysgram.WaysGramGiftAttributes;
+import org.telegram.messenger.waysgram.WaysGramProfileGiftsController;
 import org.telegram.tgnet.WaysGramApi;
+import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Gifts.GiftSheet;
 
+import java.util.ArrayList;
 import java.util.UUID;
 
 final class WaysGramTicTacToe {
@@ -27,8 +37,30 @@ final class WaysGramTicTacToe {
     private final String path;
     private final Runnable poll = this::pollGame;
 
-    private Dialog gameDialog;
+    private ScrollView gamePanel;
+    private LinearLayout stakeCards;
+    private GridLayout pickerCards;
+    private JSONArray pickerItems;
     private JSONObject game;
+    private final WaysGramGiftAttributes.Listener giftListener = giftId -> {
+        if (stakeCards != null && game != null) {
+            for (String side : new String[]{"inviter_gift_card", "invitee_gift_card"}) {
+                JSONObject gift = game.optJSONObject(side);
+                if (gift != null && giftId.equals(gift.optString("telegram_gift_id"))) {
+                    renderStakes(game);
+                    break;
+                }
+            }
+        }
+        if (pickerCards != null && pickerItems != null) {
+            for (int i = 0; i < pickerItems.length(); i++) {
+                JSONObject gift = pickerItems.optJSONObject(i);
+                if (gift != null && giftId.equals(gift.optString("telegram_gift_id"))) {
+                    bindGift((GiftSheet.GiftCell) pickerCards.getChildAt(i), gift);
+                }
+            }
+        }
+    };
     private String seenGame = "";
     private int shownVersion = -1;
     private boolean running;
@@ -46,11 +78,17 @@ final class WaysGramTicTacToe {
     void resume() {
         if (running) return;
         running = true;
+        WaysGramGiftAttributes.attach(chat.getParentActivity(), account);
+        WaysGramGiftAttributes.addListener(giftListener);
         AndroidUtilities.runOnUIThread(poll, 350);
     }
 
     void pause() {
+        if (!running) return;
         running = false;
+        WaysGramGiftAttributes.removeListener(giftListener);
+        pickerCards = null;
+        pickerItems = null;
         polling = false;
         acting = false;
         generation++;
@@ -98,64 +136,138 @@ final class WaysGramTicTacToe {
         boolean active = isCurrent(loaded);
         if (!active && !id.equals(seenGame)) return;
         if (id.equals(seenGame) && shownVersion == version) return;
-        if (chat.getVisibleDialog() != null && chat.getVisibleDialog() != gameDialog) return;
+        if (!(chat.getFragmentView() instanceof FrameLayout)) return;
+        FrameLayout host = (FrameLayout) chat.getFragmentView();
         dismissGame();
-        AlertDialog.Builder builder = builder().setTitle(string(R.string.WaysGramTicTacToe));
+        Context context = host.getContext();
+        gamePanel = new ScrollView(context);
+        gamePanel.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        gamePanel.setFillViewport(false);
+        gamePanel.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(20), color(Theme.key_windowBackgroundWhite)));
+        gamePanel.setElevation(AndroidUtilities.dp(6));
+        LinearLayout panel = new LinearLayout(context);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        int padding = AndroidUtilities.dp(16);
+        panel.setPadding(padding, padding, padding, padding);
+        gamePanel.addView(panel);
+        panel.addView(label(context, R.string.WaysGramTicTacToe, 19, Theme.key_windowBackgroundWhiteBlackText, true),
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         String status = loaded.optString("status");
-        if ("pending".equals(status)) {
-            boolean inviter = loaded.optLong("inviter") == me;
-            String message = string(inviter ? R.string.WaysGramGameWaiting : R.string.WaysGramGameInvite);
-            if (!loaded.isNull("inviter_gift")) {
-                message += "\n\n" + LocaleController.formatString(R.string.WaysGramGameStakes,
-                        stakeLabel(loaded, "inviter"), stakeLabel(loaded, "invitee"));
-            } else {
-                message += "\n\n" + string(R.string.WaysGramGameNoWager);
-            }
-            builder.setMessage(message).setNegativeButton(string(R.string.Cancel),
-                    (dialog, which) -> action(loaded, "cancel", -1));
-            if (!inviter) {
-                builder.setPositiveButton(string(R.string.Accept), (dialog, which) -> action(loaded, "accept", -1));
-            }
-        } else if (active) {
-            boolean myTurn = loaded.optLong("turn") == me;
-            builder.setMessage(string(myTurn ? R.string.WaysGramGameYourTurn : R.string.WaysGramGameTheirTurn))
-                    .setView(board(loaded, myTurn))
-                    .setNegativeButton(string(R.string.Close), null);
-        } else {
-            int message = R.string.WaysGramGameInvitationEnded;
-            if ("draw".equals(status)) message = R.string.WaysGramGameDraw;
-            if ("won".equals(status)) {
-                message = loaded.optLong("winner") == me ? R.string.WaysGramGameWon : R.string.WaysGramGameLost;
-            }
-            builder.setMessage(string(message)).setView(board(loaded, false)).setPositiveButton(string(R.string.OK), null);
+        boolean pending = "pending".equals(status);
+        boolean inviter = loaded.optLong("inviter") == me;
+        boolean myTurn = active && !pending && loaded.optLong("turn") == me;
+        int message = pending ? (inviter ? R.string.WaysGramGameWaiting : R.string.WaysGramGameInvite)
+                : active ? (myTurn ? R.string.WaysGramGameYourTurn : R.string.WaysGramGameTheirTurn)
+                : "draw".equals(status) ? R.string.WaysGramGameDraw
+                : "won".equals(status) ? (loaded.optLong("winner") == me ? R.string.WaysGramGameWon : R.string.WaysGramGameLost)
+                : R.string.WaysGramGameInvitationEnded;
+        panel.addView(label(context, message, 14, Theme.key_windowBackgroundWhiteGrayText, false),
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 10));
+
+        if (!loaded.isNull("inviter_gift") && (active || "draw".equals(status) || "won".equals(status))) {
+            stakeCards = new LinearLayout(context);
+            stakeCards.setGravity(Gravity.CENTER);
+            panel.addView(stakeCards, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+            renderStakes(loaded);
+        } else if (pending) {
+            panel.addView(label(context, R.string.WaysGramGameNoWager, 14, Theme.key_windowBackgroundWhiteGrayText, false));
         }
-        if (chat.showDialog(builder.create(), dialog -> {
-            if (dialog == gameDialog) gameDialog = null;
-        }) instanceof AlertDialog) {
-            gameDialog = chat.getVisibleDialog();
-            seenGame = id;
-            shownVersion = version;
+
+        if (!pending && (active || "draw".equals(status) || "won".equals(status))) {
+            panel.addView(board(context, loaded, myTurn), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
+        if (pending || !active) {
+            LinearLayout actions = new LinearLayout(context);
+            actions.setGravity(Gravity.CENTER);
+            panel.addView(actions, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44, 0, 8, 0, 0));
+            if (pending && !inviter) {
+                addAction(actions, R.string.Accept, true, () -> action(loaded, "accept", -1));
+            }
+            addAction(actions, pending ? R.string.Cancel : R.string.OK, false,
+                    pending ? () -> action(loaded, "cancel", -1) : this::dismissGame);
+        }
+        int width = Math.min(320, Math.max(220, (int) (host.getWidth() / AndroidUtilities.density) - 24));
+        int height = host.getHeight() - AndroidUtilities.dp(120);
+        host.addView(gamePanel, LayoutHelper.createFrame(width, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+        if (height > 0) {
+            ScrollView view = gamePanel;
+            view.post(() -> {
+                if (view == gamePanel && view.getHeight() > height) {
+                    view.getLayoutParams().height = height;
+                    view.requestLayout();
+                }
+            });
+        }
+        seenGame = id;
+        shownVersion = version;
+    }
+
+    private void renderStakes(JSONObject loaded) {
+        stakeCards.removeAllViews();
+        for (String side : new String[]{"inviter", "invitee"}) {
+            JSONObject gift = loaded.optJSONObject(side + "_gift_card");
+            if (gift == null) {
+                TextView fallback = label(stakeCards.getContext(), 0, 14, Theme.key_windowBackgroundWhiteGrayText, false);
+                fallback.setText(stakeLabel(loaded, side));
+                stakeCards.addView(fallback, LayoutHelper.createLinear(102, 106, 4, 0, 4, 0));
+            } else {
+                GiftSheet.GiftCell card = new GiftSheet.GiftCell(stakeCards.getContext(), account, chat.getResourceProvider());
+                bindGift(card, gift);
+                stakeCards.addView(card, LayoutHelper.createLinear(102, 106, 4, 0, 4, 0));
+            }
         }
     }
 
-    private GridLayout board(JSONObject state, boolean myTurn) {
-        Context context = chat.getParentActivity();
+    private void bindGift(GiftSheet.GiftCell card, JSONObject gift) {
+        ArrayList<TL_stars.SavedStarGift> gifts = WaysGramProfileGiftsController.toNativeGifts(new JSONArray().put(gift), account);
+        if (!gifts.isEmpty()) {
+            card.setStarsGift(gifts.get(0), true, false);
+            card.setContentDescription(gift.optString("title"));
+        }
+    }
+
+    private TextView label(Context context, int textId, int size, int colorKey, boolean bold) {
+        TextView view = new TextView(context);
+        view.setTextSize(size);
+        view.setTextColor(color(colorKey));
+        if (textId != 0) view.setText(textId);
+        if (bold) view.setTypeface(AndroidUtilities.bold());
+        view.setGravity(Gravity.CENTER);
+        return view;
+    }
+
+    private int color(int key) {
+        return Theme.getColor(key, chat.getResourceProvider());
+    }
+
+    private void addAction(LinearLayout actions, int id, boolean primary, Runnable click) {
+        TextView button = label(actions.getContext(), id, 15, primary ? Theme.key_featuredStickers_buttonText
+                : Theme.key_windowBackgroundWhiteBlueText, true);
+        button.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(12),
+                color(primary ? Theme.key_featuredStickers_addButton : Theme.key_windowBackgroundGray)));
+        button.setOnClickListener(v -> click.run());
+        actions.addView(button, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1f, 4, 0, 4, 0));
+    }
+
+    private GridLayout board(Context context, JSONObject state, boolean myTurn) {
         GridLayout grid = new GridLayout(context);
         grid.setColumnCount(3);
-        int padding = AndroidUtilities.dp(16);
-        grid.setPadding(padding, 0, padding, 0);
         String cells = state.optString("board", ".........");
         for (int i = 0; i < 9; i++) {
             final int cell = i;
             String mark = cells.substring(i, i + 1);
-            Button button = new Button(context);
-            button.setText(".".equals(mark) ? "" : mark);
-            button.setContentDescription(LocaleController.formatString(R.string.WaysGramGameCell, i + 1, mark));
-            button.setEnabled(myTurn && ".".equals(mark));
-            button.setOnClickListener(view -> action(state, "move", cell));
+            TextView button = label(context, 0, 24, "O".equals(mark) ? Theme.key_windowBackgroundWhiteBlackText
+                    : Theme.key_windowBackgroundWhiteBlueText, true);
+            boolean empty = ".".equals(mark);
+            button.setText(empty ? "" : mark);
+            button.setContentDescription(LocaleController.formatString(R.string.WaysGramGameCell, i + 1, empty ? "" : mark));
+            button.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(10), color(Theme.key_windowBackgroundGray)));
+            if (myTurn && empty) button.setOnClickListener(view -> action(state, "move", cell));
             GridLayout.LayoutParams layout = new GridLayout.LayoutParams(GridLayout.spec(i / 3), GridLayout.spec(i % 3, 1f));
             layout.width = 0;
-            layout.height = AndroidUtilities.dp(56);
+            layout.height = AndroidUtilities.dp(44);
+            layout.setMargins(AndroidUtilities.dp(3), AndroidUtilities.dp(3), AndroidUtilities.dp(3), AndroidUtilities.dp(3));
             layout.setGravity(Gravity.FILL);
             grid.addView(button, layout);
         }
@@ -180,16 +292,42 @@ final class WaysGramTicTacToe {
             message(string(R.string.WaysGramGameNoEligibleGifts));
             return;
         }
-        CharSequence[] names = new CharSequence[list.length()];
-        for (int i = 0; i < names.length; i++) names[i] = list.optJSONObject(i).optString("title");
-        chat.showDialog(builder().setTitle(string(mine == null ? R.string.WaysGramGameChooseMine : R.string.WaysGramGameChooseOpponent))
-                .setItems(names, (dialog, index) -> {
-                    String serial = list.optJSONObject(index).optString("serial_number");
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (mine == null) pick(stakes, serial);
-                        else invite(mine, serial);
-                    });
-                }).setNegativeButton(string(R.string.Cancel), null).create());
+        Context context = chat.getParentActivity();
+        ScrollView scroll = new ScrollView(context);
+        GridLayout grid = new GridLayout(context);
+        grid.setColumnCount(2);
+        int padding = AndroidUtilities.dp(12);
+        grid.setPadding(padding, padding, padding, padding);
+        scroll.addView(grid, new ScrollView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        AlertDialog dialog = builder().setTitle(string(mine == null ? R.string.WaysGramGameChooseMine : R.string.WaysGramGameChooseOpponent))
+                .setView(scroll).setNegativeButton(string(R.string.Cancel), null).create();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject gift = list.optJSONObject(i);
+            GiftSheet.GiftCell card = new GiftSheet.GiftCell(context, account, chat.getResourceProvider());
+            bindGift(card, gift);
+            card.setOnClickListener(view -> {
+                dialog.dismiss();
+                String serial = gift.optString("serial_number");
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (mine == null) pick(stakes, serial);
+                    else invite(mine, serial);
+                });
+            });
+            GridLayout.LayoutParams layout = new GridLayout.LayoutParams(GridLayout.spec(i / 2), GridLayout.spec(i % 2, 1f));
+            layout.width = 0;
+            layout.height = AndroidUtilities.dp(124);
+            layout.setMargins(padding / 3, padding / 3, padding / 3, padding / 3);
+            layout.setGravity(Gravity.FILL);
+            grid.addView(card, layout);
+        }
+        pickerCards = grid;
+        pickerItems = list;
+        chat.showDialog(dialog, dismissed -> {
+            if (pickerCards == grid) {
+                pickerCards = null;
+                pickerItems = null;
+            }
+        });
     }
 
     private void invite(String mine, String opponent) {
@@ -252,9 +390,12 @@ final class WaysGramTicTacToe {
     }
 
     private void dismissGame() {
-        if (gameDialog != null) {
-            gameDialog.dismiss();
-            gameDialog = null;
+        if (gamePanel != null) {
+            if (gamePanel.getParent() instanceof FrameLayout) {
+                ((FrameLayout) gamePanel.getParent()).removeView(gamePanel);
+            }
+            gamePanel = null;
+            stakeCards = null;
         }
     }
 

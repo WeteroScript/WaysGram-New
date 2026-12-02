@@ -1655,10 +1655,8 @@ public class WaysGramChats {
                 if (req.available_reactions instanceof TLRPC.TL_chatReactionsSome) {
                     JSONArray reactions = new JSONArray();
                     for (TLRPC.Reaction reaction : ((TLRPC.TL_chatReactionsSome) req.available_reactions).reactions) {
-                        if (reaction instanceof TLRPC.TL_reactionEmoji
-                                && !android.text.TextUtils.isEmpty(((TLRPC.TL_reactionEmoji) reaction).emoticon)) {
-                            reactions.put(((TLRPC.TL_reactionEmoji) reaction).emoticon);
-                        }
+                        String key = WaysGramMapper.wireReaction(reaction);
+                        if (!key.isEmpty()) reactions.put(key);
                     }
                     body.put("reactions", reactions);
                 } else {
@@ -1894,9 +1892,8 @@ public class WaysGramChats {
             for (int i = 0; i < groupReactions.length(); i++) {
                 String emoji = groupReactions.optString(i, "").trim();
                 if (emoji.isEmpty()) continue;
-                TLRPC.TL_reactionEmoji reaction = new TLRPC.TL_reactionEmoji();
-                reaction.emoticon = WaysGramReactions.canonical(emoji);
-                groupSome.reactions.add(reaction);
+                TLRPC.Reaction reaction = WaysGramMapper.readWireReaction(emoji);
+                if (reaction != null) groupSome.reactions.add(reaction);
             }
             full.available_reactions = groupSome.reactions.isEmpty()
                     ? new TLRPC.TL_chatReactionsAll() : groupSome;

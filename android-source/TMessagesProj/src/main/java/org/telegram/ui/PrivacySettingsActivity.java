@@ -850,20 +850,74 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                 if (!canShowWaysGramScreen(token)) return;
                 if (enabled == null) { showWaysGramCloudError(R.string.ErrorOccurred); return; }
                 updateWaysGramCloudState(enabled);
-                CharSequence[] choices = enabled
-                        ? new CharSequence[]{getString(R.string.WaysGramCloudChange), getString(R.string.WaysGramCloudDisable)}
-                        : new CharSequence[]{getString(R.string.Enable)};
-                showDialog(new AlertDialog.Builder(getParentActivity(), getResourceProvider())
-                        .setTitle(getString(R.string.TwoStepVerification))
-                        .setMessage(getString(R.string.WaysGramCloudRequestInfo))
-                        .setItems(choices, (dialog, which) -> requestWaysGramCloudCode(token, enabled, which == 1))
-                        .setNegativeButton(getString(R.string.Cancel), null).create());
+                if (enabled) {
+                    TwoStepVerificationActivity settings = new TwoStepVerificationActivity(currentAccount);
+                    settings.setWaysGramPasswordAction(disable -> settings.presentFragment(
+                            waysGramCurrentPassword(token, disable, settings)));
+                    presentFragment(settings);
+                } else {
+                    presentFragment(TwoStepVerificationSetupActivity.waysGramStep(currentAccount,
+                            TwoStepVerificationSetupActivity.TYPE_INTRO, (screen, value) ->
+                                    screen.presentFragment(waysGramNewPassword(token, null, null), true)));
+                }
             });
         });
     }
 
-    private void requestWaysGramCloudCode(String token, boolean enabled, boolean disable) {
-        if (waysGramCloudBusy || !canShowWaysGramScreen(token)) return;
+    private TwoStepVerificationSetupActivity waysGramCurrentPassword(String token, boolean disable,
+                                                                     TwoStepVerificationActivity settings) {
+        return TwoStepVerificationSetupActivity.waysGramStep(currentAccount, TwoStepVerificationSetupActivity.TYPE_VERIFY,
+                (screen, current) -> {
+                    if (TextUtils.isEmpty(current)) {
+                        screen.showWaysGramError(R.string.WaysGramCloudCurrent);
+                    } else if (disable) {
+                        openWaysGramCode(screen, token, current, null, settings);
+                    } else {
+                        screen.presentFragment(waysGramNewPassword(token, current, settings), true);
+                    }
+                });
+    }
+
+    private TwoStepVerificationSetupActivity waysGramNewPassword(String token, String current,
+                                                                 TwoStepVerificationActivity settings) {
+        return TwoStepVerificationSetupActivity.waysGramStep(currentAccount,
+                TwoStepVerificationSetupActivity.TYPE_CREATE_PASSWORD_STEP_1, (screen, password) -> {
+                    int length = password.codePointCount(0, password.length());
+                    if (length < 8 || length > 128) {
+                        screen.showWaysGramError(R.string.WaysGramCloudPasswordLength);
+                        return;
+                    }
+                    screen.presentFragment(TwoStepVerificationSetupActivity.waysGramStep(currentAccount,
+                            TwoStepVerificationSetupActivity.TYPE_CREATE_PASSWORD_STEP_2, (repeat, value) -> {
+                                if (password.equals(value)) openWaysGramCode(repeat, token, current, password, settings);
+                                else repeat.showWaysGramError(R.string.WaysGramCloudMismatch);
+                            }), true);
+                });
+    }
+
+    private boolean isWaysGramPasswordScreen(BaseFragment screen, String token) {
+        return !isFinished && screen.getParentActivity() != null && screen.getParentLayout() != null
+                && screen.getParentLayout().getLastFragment() == screen
+                && TextUtils.equals(token, WaysGramApi.getToken(currentAccount));
+    }
+
+    private void openWaysGramCode(TwoStepVerificationSetupActivity source, String token, String current,
+                                  String password, TwoStepVerificationActivity settings) {
+        requestWaysGramCloudCode(source, token, () -> {
+            TwoStepVerificationSetupActivity code = TwoStepVerificationSetupActivity.waysGramStep(currentAccount,
+                    TwoStepVerificationSetupActivity.TYPE_EMAIL_CONFIRM, (screen, value) ->
+                            saveWaysGramCloudPassword(screen, token, value, current, password, settings));
+            code.setWaysGramResend(() -> requestWaysGramCloudCode(code, token, () ->
+                    code.showDialog(new AlertDialog.Builder(code.getParentActivity())
+                            .setMessage(getString(R.string.WaysGramCloudCodeInfo))
+                            .setPositiveButton(getString(R.string.OK), null).create())));
+            source.presentFragment(code, true);
+
+        });
+    }
+
+    private void requestWaysGramCloudCode(TwoStepVerificationSetupActivity screen, String token, Runnable onSent) {
+        if (waysGramCloudBusy || !isWaysGramPasswordScreen(screen, token)) return;
         waysGramCloudBusy = true;
         WaysGramApi.NETWORK.execute(() -> {
             boolean sent = false;
@@ -873,81 +927,57 @@ public class PrivacySettingsActivity extends BaseFragment implements Notificatio
                 sent = true;
             } catch (Exception ignored) {
             }
-            final boolean ok = sent;
+            boolean ok = sent;
             AndroidUtilities.runOnUIThread(() -> {
                 waysGramCloudBusy = false;
-                if (!canShowWaysGramScreen(token)) return;
-                if (ok) showWaysGramCloudForm(token, enabled, disable);
-                else showWaysGramCloudError(R.string.ErrorOccurred);
+                if (!isWaysGramPasswordScreen(screen, token)) return;
+                if (ok) onSent.run();
+                else screen.showWaysGramError(R.string.ErrorOccurred);
             });
         });
     }
 
-    private android.widget.EditText cloudInput(LinearLayout container, int hint, boolean password) {
-        android.widget.EditText input = new android.widget.EditText(getParentActivity());
-        input.setSingleLine(true);
-        input.setHint(getString(hint));
-        input.setInputType(password ? android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-                : android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setSaveEnabled(false);
-        container.addView(input, new LinearLayout.LayoutParams(-1, -2));
-        return input;
-    }
-
-    private void showWaysGramCloudForm(String token, boolean enabled, boolean disable) {
-        LinearLayout container = new LinearLayout(getParentActivity());
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(AndroidUtilities.dp(24), 0, AndroidUtilities.dp(24), 0);
-        android.widget.EditText code = cloudInput(container, R.string.WaysGramCloudBotCode, false);
-        android.widget.EditText current = enabled ? cloudInput(container, R.string.WaysGramCloudCurrent, true) : null;
-        android.widget.EditText next = disable ? null : cloudInput(container, R.string.WaysGramCloudNew, true);
-        android.widget.EditText repeat = disable ? null : cloudInput(container, R.string.WaysGramCloudRepeat, true);
-        AlertDialog dialog = new AlertDialog.Builder(getParentActivity(), getResourceProvider())
-                .setTitle(getString(R.string.TwoStepVerification))
-                .setMessage(getString(R.string.WaysGramCloudCodeInfo)).setView(container)
-                .setPositiveButton(getString(R.string.Done), null)
-                .setNegativeButton(getString(R.string.Cancel), null).create();
-        showDialog(dialog, d -> {
-            code.setText("");
-            if (current != null) current.setText("");
-            if (next != null) next.setText("");
-            if (repeat != null) repeat.setText("");
-        });
-        if (!dialog.isShowing()) return;
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            if (waysGramCloudBusy || !canShowWaysGramScreen(token)) return;
-            String otp = code.getText().toString().trim();
-            String old = current == null ? null : current.getText().toString();
-            String password = next == null ? null : next.getText().toString();
-            if (!otp.matches("[0-9]{6}")) { code.setError(getString(R.string.InvalidCode)); return; }
-            if (current != null && TextUtils.isEmpty(old)) { current.setError(getString(R.string.WaysGramCloudCurrent)); return; }
-            if (password != null) {
-                int length = password.codePointCount(0, password.length());
-                if (length < 8 || length > 128) { next.setError(getString(R.string.WaysGramCloudPasswordLength)); return; }
-                if (!password.contentEquals(repeat.getText())) { repeat.setError(getString(R.string.WaysGramCloudMismatch)); return; }
+    private void saveWaysGramCloudPassword(TwoStepVerificationSetupActivity screen, String token, String code,
+                                           String current, String password, TwoStepVerificationActivity settings) {
+        if (!code.matches("[0-9]{6}") || waysGramCloudBusy || !isWaysGramPasswordScreen(screen, token)) return;
+        waysGramCloudBusy = true;
+        WaysGramApi.NETWORK.execute(() -> {
+            Boolean state = null;
+            int message = R.string.ErrorOccurred;
+            try {
+                JSONObject body = new JSONObject().put("code", code)
+                        .put("new_password", password == null ? JSONObject.NULL : password);
+                if (current != null) body.put("current_password", current);
+                state = WaysGramApi.request("PUT", WAYS_GRAM_CLOUD_PATH, body, token, 30000).getBoolean("enabled");
+            } catch (WaysGramApi.ApiException e) {
+                if ("CLOUD_PASSWORD_INCORRECT".equals(e.detail)) message = R.string.WaysGramCloudWrongPassword;
+                else if ("CLOUD_PASSWORD_CODE_INVALID".equals(e.detail)) message = R.string.InvalidCode;
+            } catch (Exception ignored) {
             }
-            dialog.dismiss();
-            waysGramCloudBusy = true;
-            WaysGramApi.NETWORK.execute(() -> {
-                Boolean state = null;
-                int message = R.string.ErrorOccurred;
-                try {
-                    JSONObject body = new JSONObject().put("code", otp).put("new_password", password == null ? JSONObject.NULL : password);
-                    if (old != null) body.put("current_password", old);
-                    state = WaysGramApi.request("PUT", WAYS_GRAM_CLOUD_PATH, body, token, 30000).getBoolean("enabled");
-                } catch (WaysGramApi.ApiException e) {
-                    if ("CLOUD_PASSWORD_INCORRECT".equals(e.detail)) message = R.string.WaysGramCloudWrongPassword;
-                    else if ("CLOUD_PASSWORD_CODE_INVALID".equals(e.detail)) message = R.string.InvalidCode;
-                } catch (Exception ignored) {
+            Boolean saved = state;
+            int error = message;
+            AndroidUtilities.runOnUIThread(() -> {
+                waysGramCloudBusy = false;
+                if (saved != null && TextUtils.equals(token, WaysGramApi.getToken(currentAccount))) {
+                    updateWaysGramCloudState(saved);
                 }
-                final Boolean saved = state;
-                final int error = message;
-                AndroidUtilities.runOnUIThread(() -> {
-                    waysGramCloudBusy = false;
-                    if (!canShowWaysGramScreen(token)) return;
-                    if (saved == null) showWaysGramCloudError(error);
-                    else updateWaysGramCloudState(saved);
-                });
+                if (!isWaysGramPasswordScreen(screen, token)) return;
+                if (saved == null) {
+                    if (error == R.string.WaysGramCloudWrongPassword && settings != null) {
+                        TwoStepVerificationSetupActivity retry = waysGramCurrentPassword(token, password == null, settings);
+                        screen.presentFragment(retry, true);
+                        retry.showWaysGramError(error);
+                    } else {
+                        screen.showWaysGramError(error);
+                    }
+                } else if (saved) {
+                    if (settings != null) settings.removeSelfFromStack();
+                    screen.presentFragment(TwoStepVerificationSetupActivity.waysGramStep(currentAccount,
+                            TwoStepVerificationSetupActivity.TYPE_PASSWORD_SET, (done, value) -> done.finishFragment()), true);
+                } else {
+                    if (settings != null) settings.removeSelfFromStack();
+                    screen.finishFragment();
+                }
             });
         });
     }

@@ -166,7 +166,7 @@ public class WaysGramTransport {
         return 0;
     }
 
-    private static boolean groupPaidMessageRequest(TLObject request) {
+    private static boolean paidChatMessageRequest(TLObject request) {
         if (request instanceof TLRPC.TL_messages_sendMessage) {
             TLRPC.TL_messages_sendMessage send = (TLRPC.TL_messages_sendMessage) request;
             return send.schedule_date == 0 && send.schedule_repeat_period == 0
@@ -175,16 +175,21 @@ public class WaysGramTransport {
         if (request instanceof TLRPC.TL_messages_sendMedia) {
             TLRPC.TL_messages_sendMedia send = (TLRPC.TL_messages_sendMedia) request;
             return send.schedule_date == 0 && send.schedule_repeat_period == 0
-                    && send.peer != null && WaysGramChats.isGroup(send.peer);
+                    && isPaidMediaPeer(send.peer);
         }
         if (request instanceof TLRPC.TL_messages_sendMultiMedia) {
             TLRPC.TL_messages_sendMultiMedia send = (TLRPC.TL_messages_sendMultiMedia) request;
-            return send.schedule_date == 0 && send.peer != null && WaysGramChats.isGroup(send.peer);
+            return send.schedule_date == 0 && isPaidMediaPeer(send.peer);
         }
         return false;
     }
 
-    private static String groupPaidRequestSlot(int account, TLObject request) {
+    private static boolean isPaidMediaPeer(TLRPC.InputPeer peer) {
+        return peer != null && (WaysGramChats.isGroup(peer) || peer instanceof TLRPC.TL_inputPeerUser
+                && peer.user_id > 0 && !WaysGramBotFather.is(peer.user_id));
+    }
+
+    private static String paidChatRequestSlot(int account, TLObject request) {
         long dialogId = 0;
         String nonce = "";
         if (request instanceof TLRPC.TL_messages_sendMessage) {
@@ -239,8 +244,7 @@ public class WaysGramTransport {
         final boolean directText = textSend != null && textSend.schedule_date == 0 && textSend.schedule_repeat_period == 0
                 && textSend.random_id != 0 && textSend.peer instanceof TLRPC.TL_inputPeerUser && textSend.peer.user_id > 0
                 && !WaysGramBotFather.is(textSend.peer.user_id);
-        final boolean groupPaidRequest = groupPaidMessageRequest(request);
-        final boolean paidMessageRequest = directText || groupPaidRequest;
+        final boolean paidMessageRequest = directText || paidChatMessageRequest(request);
         final String reactionToken = reactionRequest || typingRequest || pinRequest || pinReadRequest || mediaReadRequest || transcriptionRequest || draftRequest || scheduledRequest || paidMessageRequest || threadRequest ? WaysGramApi.getToken(account) : null;
         final long queuedAt = android.os.SystemClock.elapsedRealtime();
         java.util.concurrent.Executor executor = reactionRequest ? reactionQueue(account)
@@ -252,7 +256,7 @@ public class WaysGramTransport {
                 if ((reactionRequest || typingRequest || pinRequest || pinReadRequest || mediaReadRequest || transcriptionRequest || draftRequest || scheduledRequest || paidMessageRequest) && !TextUtils.equals(reactionToken, WaysGramApi.getToken(account)))
                     throw new WaysGramApi.ApiException(401, "AUTH_KEY_UNREGISTERED");
                 if (paidMessageRequest) {
-                    String slot = directText ? paidTextSlot(account, textSend) : groupPaidRequestSlot(account, request);
+                    String slot = directText ? paidTextSlot(account, textSend) : paidChatRequestSlot(account, request);
                     int oldPrice = paidTextPrefs().getInt(slot, -1);
                     if (oldPrice >= 0) {
                         long since = paidTextPrefs().getLong(slot + ":since", 0);
@@ -262,7 +266,7 @@ public class WaysGramTransport {
                         if (directText) {
                             confirmPaidText(account, textSend, reactionToken, oldPrice, true, since, delegate);
                         } else {
-                            confirmPaidGroupMessage(account, request, reactionToken, oldPrice, true, since, delegate);
+                            confirmPaidChatMessage(account, request, reactionToken, oldPrice, true, since, delegate);
                         }
                         return;
                     }
@@ -282,7 +286,7 @@ public class WaysGramTransport {
                     if (directText) {
                         confirmPaidText(account, textSend, reactionToken, fee, false, System.currentTimeMillis(), delegate);
                     } else {
-                        confirmPaidGroupMessage(account, request, reactionToken, fee, false,
+                        confirmPaidChatMessage(account, request, reactionToken, fee, false,
                                 System.currentTimeMillis(), delegate);
                     }
                     return;
@@ -377,9 +381,9 @@ public class WaysGramTransport {
         }));
     }
 
-    private static void confirmPaidGroupMessage(int account, TLObject request, String token, int fee,
+    private static void confirmPaidChatMessage(int account, TLObject request, String token, int fee,
                                                 boolean retry, long since, RequestDelegate delegate) {
-        final String slot = groupPaidRequestSlot(account, request);
+        final String slot = paidChatRequestSlot(account, request);
         final long dialogId;
         if (request instanceof TLRPC.TL_messages_sendMessage) {
             dialogId = paidDialogId(account, ((TLRPC.TL_messages_sendMessage) request).peer);
@@ -418,7 +422,7 @@ public class WaysGramTransport {
                         int changed = requiredMessageFee(e);
                         if (changed >= 0) {
                             paidTextPrefs().edit().remove(slot).remove(slot + ":since").apply();
-                            confirmPaidGroupMessage(account, request, token, changed, false,
+                            confirmPaidChatMessage(account, request, token, changed, false,
                                     System.currentTimeMillis(), delegate);
                             return;
                         }
@@ -1256,8 +1260,8 @@ public class WaysGramTransport {
             if (send.media instanceof TLRPC.TL_inputMediaContact) {
                 if (!(send.peer instanceof TLRPC.TL_inputPeerUser || send.peer instanceof TLRPC.TL_inputPeerSelf
                         || send.peer instanceof TLRPC.TL_inputPeerChat || send.peer instanceof TLRPC.TL_inputPeerChannel)
-                        || send.noforwards || send.send_as != null || send.quick_reply_shortcut != null
-                        || send.effect != 0 || send.allow_paid_stars != 0 && !WaysGramChats.isGroup(send.peer) || send.suggested_post != null
+                        || send.noforwards || !usesDefaultLocationSender(send.send_as, send.peer, selfId) || send.quick_reply_shortcut != null
+                        || send.effect != 0 || send.suggested_post != null
                         || send.reply_markup != null || !send.entities.isEmpty() || send.ephemeralReceiverBotId != 0
                         || (send.reply_to != null && !(send.reply_to instanceof TLRPC.TL_inputReplyToMessage))) {
                     throw new WaysGramApi.ApiException(400, "CONTACT_NOT_SUPPORTED");
@@ -1282,7 +1286,7 @@ public class WaysGramTransport {
                         || !(send.media.geo_point instanceof TLRPC.TL_inputGeoPoint)
                         || send.schedule_date != 0 || send.schedule_repeat_period != 0 || send.noforwards
                         || !usesDefaultLocationSender(send.send_as, send.peer, selfId) || send.quick_reply_shortcut != null || send.effect != 0
-                        || send.allow_paid_stars != 0 && !WaysGramChats.isGroup(send.peer) || send.suggested_post != null || send.reply_markup != null
+                        || send.suggested_post != null || send.reply_markup != null
                         || !send.entities.isEmpty() || send.ephemeralReceiverBotId != 0
                         || (send.reply_to != null && !(send.reply_to instanceof TLRPC.TL_inputReplyToMessage))) {
                     throw new WaysGramApi.ApiException(400, "LOCATION_NOT_SUPPORTED");
@@ -1311,7 +1315,6 @@ public class WaysGramTransport {
             if (send.media instanceof TLRPC.TL_inputMediaPoll || send.media instanceof TLRPC.TL_inputMediaTodo) {
                 if (!usesDefaultLocationSender(send.send_as, send.peer, selfId) || send.noforwards
                         || send.quick_reply_shortcut != null || send.effect != 0
-                        || send.allow_paid_stars != 0 && !WaysGramChats.isGroup(send.peer)
                         || send.suggested_post != null || send.reply_markup != null || send.ephemeralReceiverBotId != 0
                         || (send.reply_to != null && !(send.reply_to instanceof TLRPC.TL_inputReplyToMessage))) {
                     throw new WaysGramApi.ApiException(400, "CARD_OPTIONS_NOT_SUPPORTED");
@@ -1830,6 +1833,8 @@ public class WaysGramTransport {
     private static boolean usesDefaultLocationSender(TLRPC.InputPeer sender, TLRPC.InputPeer target, long selfId) {
         return sender == null || sender instanceof TLRPC.TL_inputPeerSelf
                 || (sender instanceof TLRPC.TL_inputPeerUser && sender.user_id == selfId)
+                || (sender instanceof TLRPC.TL_inputPeerChat && target instanceof TLRPC.TL_inputPeerChat
+                    && sender.chat_id == target.chat_id)
                 || (sender instanceof TLRPC.TL_inputPeerChannel && target instanceof TLRPC.TL_inputPeerChannel
                     && sender.channel_id == target.channel_id);
     }

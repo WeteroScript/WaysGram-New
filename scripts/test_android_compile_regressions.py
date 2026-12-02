@@ -44,8 +44,14 @@ class CompileRegressions(unittest.TestCase):
 
     def test_privacy_callbacks_have_a_guard(self):
         settings = self.source("ui/PrivacySettingsActivity.java")
-        self.assertEqual(settings.count("canShowWaysGramScreen(token)"), 9)
         self.assertIn("private boolean canShowWaysGramScreen(String token)", settings)
+        self.assertIn("private boolean isWaysGramPasswordScreen(BaseFragment screen, String token)", settings)
+        self.assertIn("screen.getParentLayout().getLastFragment() == screen", settings)
+        self.assertIn("TextUtils.equals(token, WaysGramApi.getToken(currentAccount))", settings)
+        for method in ("requestWaysGramCloudCode", "saveWaysGramCloudPassword"):
+            implementation = settings.split("private void " + method + "(", 1)[1].split("    private ", 1)[0]
+            self.assertIn("!isWaysGramPasswordScreen(screen, token)) return;", implementation)
+            self.assertGreaterEqual(implementation.count("isWaysGramPasswordScreen(screen, token)"), 2)
 
 
 if __name__ == "__main__":

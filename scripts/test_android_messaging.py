@@ -653,11 +653,11 @@ class NativeMessagingSourceChecks(unittest.TestCase):
         import xml.etree.ElementTree as ET
         chat = self.source('ui/ChatActivity.java')
         bubble = self.source('ui/Components/Reactions/ReactionsLayoutInBubble.java')
-        start = chat.index('    private static final String[] WAYSGRAM_REACTIONS')
+        start = chat.index('    private boolean canUseWaysGramReactions(')
         end = chat.index('    public void selectReaction(', start)
         picker = chat[start:end]
         palette = self.source('tgnet/WaysGramReactions.java')
-        self.assertIn('WaysGramReactions.EMOJI', picker)
+        self.assertIn('WaysGramReactions.contains(emoji)', picker)
         for value in ('👍', '❤️', '😂', '😮', '😢', '🎉', '🙏'):
             self.assertIn('"' + value + '"', palette)
         for guard in ('WaysGramTransport.ENABLED', 'chatMode == MODE_DEFAULT', '!isThreadChat()',
@@ -665,7 +665,7 @@ class NativeMessagingSourceChecks(unittest.TestCase):
                       'message.getId() > 0', 'message.isReactionsAvailable()',
                       '!message.isSecretMedia()', 'getMessagesController().isFrozen()',
                       'ChatObject.ACTION_SEND_REACTIONS', 'chosen.size() >= 3',
-                      'reaction.documentId != 0', 'waysGramReactionRequests.contains(key)',
+                      'visibleReaction.documentId == reaction.documentId', 'waysGramReactionRequests.contains(key)',
                       'getSendMessagesHelper().sendReaction(message, visibleReactions',
                       'waysGramReactionRequests.remove(key)'):
             self.assertIn(guard, picker)
@@ -680,7 +680,7 @@ class NativeMessagingSourceChecks(unittest.TestCase):
         self.assertIn('selectedReactions.addAll(message.getChoosenReactions())', panel)
         self.assertIn('for (String emoji : org.telegram.tgnet.WaysGramReactions.EMOJI)', panel)
         self.assertIn('waysGramPalette ? Math.min(7, getItemsCount())', panel)
-        self.assertIn('(waysGramPalette || type == TYPE_STICKER_SET_EMOJI)', panel)
+        self.assertIn('&& !MediaDataController.getInstance(currentAccount).getReactionsMap().containsKey(react.emojicon)', panel)
         self.assertIn('Emoji.getEmojiDrawable(react.emojicon)', panel)
         self.assertIn('selectWaysGramReaction(cell, primaryMessage, reactionsLayout', chat)
         self.assertNotIn('isReactionsViewAvailable = !org.telegram.tgnet.WaysGramTransport.ENABLED', chat)

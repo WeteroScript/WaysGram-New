@@ -4,6 +4,8 @@ import android.text.TextUtils;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.R;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.tgnet.tl.TL_stats;
 
@@ -185,15 +187,41 @@ public class WaysGramEconomy {
     }
 
     private static String transactionTitle(String reason) {
-        if (reason == null || reason.isEmpty()) return "";
-        if (reason.startsWith("channel_paid_reaction:")) return "Paid reaction";
-        if (reason.startsWith("channel_paid_media:")) return "Paid media";
-        if (reason.startsWith("channel_subscription:")) return "Channel subscription";
-        if (reason.startsWith("channel_inbox_refund:")) return "Paid message refund";
-        if (reason.startsWith("channel_inbox:")) return "Paid channel message";
-        if (reason.startsWith("channel_sponsored_post:")) return "Sponsored post";
-        if (reason.startsWith("group_message_fee:")) return "Paid group message";
-        if (reason.startsWith("message_fee:")) return "Paid message";
-        return reason;
+        switch (reason.split(":", 2)[0]) {
+            case "gift_purchase":
+            case "telegram_gift":
+            case "gift_market_purchase":
+                return LocaleController.getString(R.string.WgTransactionGiftPurchase);
+            case "gift_market_sale":
+            case "gift_sell":
+            case "gift_auction_sale":
+                return LocaleController.getString(R.string.WgTransactionGiftSale);
+            case "gift_upgrade":
+            case "channel_gift_upgrade":
+                return LocaleController.getString(R.string.WgTransactionGiftUpgrade);
+            case "gift_auction_bid":
+            case "auction_bid":
+                return LocaleController.getString(R.string.WgTransactionAuctionBid);
+            case "gift_auction_ineligible_refund":
+            case "gift_auction_outbid_refund":
+            case "gift_auction_refund":
+            case "auction_outbid_refund":
+            case "channel_inbox_refund":
+                return LocaleController.getString(R.string.WgTransactionRefund);
+            case "message_fee":
+            case "group_message_fee":
+            case "channel_inbox":
+                return LocaleController.getString(R.string.WgTransactionPaidMessage);
+            case "channel_paid_reaction":
+                return LocaleController.getString(R.string.WgTransactionPaidReaction);
+            case "channel_paid_media":
+                return LocaleController.getString(R.string.WgTransactionPaidMedia);
+            case "channel_subscription":
+                return LocaleController.getString(R.string.WgTransactionSubscription);
+            case "channel_sponsored_post":
+                return LocaleController.getString(R.string.WgTransactionSponsoredPost);
+            default:
+                return LocaleController.getString(R.string.WgTransactionOther);
+        }
     }
 }

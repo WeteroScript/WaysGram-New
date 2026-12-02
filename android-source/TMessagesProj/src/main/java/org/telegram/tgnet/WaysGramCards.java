@@ -20,11 +20,12 @@ final class WaysGramCards {
                 TLRPC.TL_inputMediaPoll media = (TLRPC.TL_inputMediaPoll) input;
                 TLRPC.Poll poll = media.poll;
                 if (poll == null || poll.quiz || poll.closed || poll.close_date != 0 || poll.close_period != 0
-                        || poll.open_answers || poll.hide_results_until_close || poll.revoting_disabled || poll.shuffle_answers
+                        || poll.open_answers || poll.hide_results_until_close || poll.shuffle_answers
                         || poll.subscribers_only || !poll.countries_iso2.isEmpty() || media.attached_media != null || media.solution_media != null) {
                     throw new WaysGramApi.ApiException(400, "POLL_OPTIONS_NOT_SUPPORTED");
                 }
-                card.put("kind", "poll").put("title", poll.question.text).put("multiple_choice", poll.multiple_choice).put("public_voters", poll.public_voters);
+                card.put("kind", "poll").put("title", poll.question.text).put("multiple_choice", poll.multiple_choice).put("public_voters", poll.public_voters)
+                    .put("revoting_disabled", poll.revoting_disabled);
                 for (int i = 0; i < poll.answers.size(); i++) {
                     TLRPC.PollAnswer item = poll.answers.get(i);
                     if (item.input_media != null || item.media != null) throw new WaysGramApi.ApiException(400, "POLL_OPTIONS_NOT_SUPPORTED");
@@ -115,6 +116,7 @@ final class WaysGramCards {
             poll.question = text(card.optString("title"));
             poll.multiple_choice = card.optBoolean("multiple_choice");
             poll.public_voters = card.optBoolean("public_voters");
+            poll.revoting_disabled = card.optBoolean("revoting_disabled");
             TLRPC.TL_pollResults results = new TLRPC.TL_pollResults();
             results.flags = 2 | 4;
             results.total_voters = card.optInt("voters");

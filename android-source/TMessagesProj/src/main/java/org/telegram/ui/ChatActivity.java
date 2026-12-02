@@ -33399,7 +33399,6 @@ public class ChatActivity extends BaseFragment implements
         }
     }
 
-    private static final String[] WAYSGRAM_REACTIONS = org.telegram.tgnet.WaysGramReactions.EMOJI;
     private final HashSet<String> waysGramReactionRequests = new HashSet<>();
 
     private boolean canUseWaysGramReactions(MessageObject message) {
@@ -33417,15 +33416,13 @@ public class ChatActivity extends BaseFragment implements
                                            boolean fromDoubleTap, boolean bigEmoji,
                                            boolean addToRecent, boolean withoutAnimation) {
         if (!canUseWaysGramReactions(message) || getParentActivity() == null
-                || visibleReaction == null || visibleReaction.emojicon == null) return false;
+                || visibleReaction == null || visibleReaction.isStar) return false;
         if (getMessagesController().isFrozen()) {
             AccountFrozenAlert.show(currentAccount);
             return false;
         }
         String emoji = visibleReaction.emojicon;
-        boolean supported = false;
-        for (String allowed : WAYSGRAM_REACTIONS) if (allowed.equals(emoji)) supported = true;
-        if (!supported) return false;
+        if (visibleReaction.documentId <= 0 && !org.telegram.tgnet.WaysGramReactions.contains(emoji)) return false;
         String key = message.getDialogId() + ":" + message.getId();
         if (waysGramReactionRequests.contains(key)) {
             AlertsCreator.showSimpleAlert(this, getParentActivity().getString(R.string.WaysGramReactionPending));
@@ -33434,13 +33431,9 @@ public class ChatActivity extends BaseFragment implements
         ArrayList<ReactionsLayoutInBubble.VisibleReaction> chosen = message.getChoosenReactions();
         boolean selected = false;
         for (ReactionsLayoutInBubble.VisibleReaction reaction : chosen) {
-            boolean allowed = false;
-            for (String value : WAYSGRAM_REACTIONS) if (value.equals(reaction.emojicon)) allowed = true;
-            if (!allowed || reaction.isStar || reaction.documentId != 0) {
-                AlertsCreator.showSimpleAlert(this, getParentActivity().getString(R.string.WaysGramReactionUnsupported));
-                return false;
-            }
-            if (emoji.equals(reaction.emojicon)) selected = true;
+            if (reaction.isStar) continue;
+            if (visibleReaction.documentId > 0 ? visibleReaction.documentId == reaction.documentId
+                    : TextUtils.equals(emoji, reaction.emojicon)) selected = true;
         }
         if (!selected && currentChat != null && !ChatObject.isChannelAndNotMegaGroup(currentChat)
                 && !ChatObject.canUserDoAction(currentChat, ChatObject.ACTION_SEND_REACTIONS)) {
@@ -33485,7 +33478,7 @@ public class ChatActivity extends BaseFragment implements
                         visibleReaction, currentAccount, animationType);
             }
         }
-        if (added) {
+        if (added && emoji != null) {
             AndroidUtilities.makeAccessibilityAnnouncement(LocaleController.formatString(
                     R.string.AccDescrYouReactedWith, visibleReaction.emojicon));
         }
@@ -33565,7 +33558,7 @@ public class ChatActivity extends BaseFragment implements
                 sheet.show();
                 return;
             }
-            if (visibleReaction != null && visibleReaction.emojicon != null) {
+            if (visibleReaction != null && (visibleReaction.emojicon != null || visibleReaction.documentId > 0)) {
                 selectWaysGramReaction(cell, primaryMessage, reactionsLayout, fromView, x, y,
                         visibleReaction, fromDoubleTap, bigEmoji, addToRecent, withoutAnimation);
                 if (reactionsLayout != null) closeMenu();

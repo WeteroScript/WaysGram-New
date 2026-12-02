@@ -6081,6 +6081,22 @@ def test_direct_message_media_album_is_atomic_grouped_and_private(api_env) -> No
                 assert allowed.status_code == 200
                 assert denied.status_code == 404
 
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE accounts SET stars=40 WHERE telegram_id=89501")
+            fee = await client.put("/api/me/message-fee", headers=recipient, json={"stars": 5})
+            assert fee.status_code == 200
+            paid_headers = {**sender, "Idempotency-Key": "paid-album-idempotency-key"}
+            blocked = await client.post("/api/messages/album", headers=paid_headers, json=payload)
+            assert blocked.status_code == 402 and blocked.json()["detail"]["stars"] == 10
+            paid_payload = {**payload, "approved_fee_stars": 10}
+            paid = await client.post("/api/messages/album", headers=paid_headers, json=paid_payload)
+            assert paid.status_code == 201, paid.text
+            assert [item["paid_message_stars"] for item in paid.json()["messages"]] == [5, 5]
+            duplicate = await client.post("/api/messages/album", headers=paid_headers, json=paid_payload)
+            assert duplicate.json()["album_id"] == paid.json()["album_id"]
+            with sqlite3.connect(path) as db:
+                assert db.execute("SELECT stars FROM accounts WHERE telegram_id=89501").fetchone()[0] == 30
+
     run(scenario())
 
 
@@ -9758,6 +9774,19 @@ def test_channel_polls_reports_owner_and_rank(api_env) -> None:
             group_votes = await client.get(
                 f"/api/groups/{group_id}/messages/{group_message}/poll-votes", headers=owner)
             assert group_votes.status_code == 200 and group_votes.json()["count"] == 1
+            poll_card["public_voters"] = False
+            poll_card["revoting_disabled"] = True
+            anonymous = await client.post(f"/api/groups/{group_id}/messages", headers=owner,
+                                          json={"body": "", "card": poll_card})
+            assert anonymous.status_code == 201, anonymous.text
+            anonymous_id = anonymous.json()["id"]
+            assert anonymous.json()["card"]["public_voters"] is False
+            assert anonymous.json()["card"]["revoting_disabled"] is True
+            vote_path = f"/api/message-cards/group/{group_id}/{anonymous_id}"
+            assert (await client.post(vote_path, headers=voter, json={"votes": [1]})).status_code == 200
+            assert (await client.post(vote_path, headers=voter, json={"votes": [2]})).status_code == 409
+            anonymous_votes = await client.get(f"/api/groups/{group_id}/messages/{anonymous_id}/poll-votes", headers=owner)
+            assert anonymous_votes.status_code == 403
             assert (await client.put(f"/api/groups/{group_id}/settings", headers=owner,
                                      json={"forum_enabled": True})).status_code == 200
             assert (await client.get(f"/api/groups/{group_id}", headers=owner)).json()["forum_enabled"] is True

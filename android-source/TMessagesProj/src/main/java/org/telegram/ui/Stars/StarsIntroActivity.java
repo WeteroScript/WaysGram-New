@@ -1802,7 +1802,9 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
                 titleTextView.setText(getString(R.string.StarsTransactionBot));
                 imageView.setImageDrawable(getPlatformDrawable("premiumbot"));
             } else if (transaction.peer instanceof TL_stars.TL_starsTransactionPeerUnsupported) {
-                titleTextView.setText(getString(R.string.StarsTransactionUnsupported));
+                titleTextView.setText(org.telegram.tgnet.WaysGramTransport.ENABLED
+                        ? TextUtils.isEmpty(transaction.title) ? getString(R.string.WgTransactionOther) : transaction.title
+                        : getString(R.string.StarsTransactionUnsupported));
                 imageView.setImageDrawable(getPlatformDrawable("?"));
             } else if (transaction.peer instanceof TL_stars.TL_starsTransactionPeerAds) {
                 titleTextView.setText(getString(R.string.StarsTransactionAds));

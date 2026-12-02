@@ -204,6 +204,35 @@ public class TwoStepVerificationSetupActivity extends BaseFragment {
         }
     }
 
+    interface WaysGramStep {
+        void submit(TwoStepVerificationSetupActivity screen, String value);
+    }
+
+    private WaysGramStep waysGramStep;
+    private Runnable waysGramResend;
+    private int waysGramInitialError;
+
+    static TwoStepVerificationSetupActivity waysGramStep(int account, int type, WaysGramStep step) {
+        TL_account.TL_password password = new TL_account.TL_password();
+        TwoStepVerificationSetupActivity screen = new TwoStepVerificationSetupActivity(account, type, password);
+        screen.waysGramStep = step;
+        return screen;
+    }
+
+    void setWaysGramResend(Runnable resend) {
+        waysGramResend = resend;
+    }
+
+    void showWaysGramError(int error) {
+        if (currentType == TYPE_EMAIL_CONFIRM) {
+            showAlertWithText(LocaleController.getString(R.string.TwoStepVerificationTitle), LocaleController.getString(error));
+        } else if (editTextFirstRow != null) {
+            editTextFirstRow.setError(LocaleController.getString(error));
+        } else {
+            waysGramInitialError = error;
+        }
+    }
+
     public void setCurrentPasswordParams(byte[] passwordHash, long secretId, byte[] secret, boolean email) {
         currentPasswordHash = passwordHash;
         currentSecret = secret;
@@ -286,7 +315,7 @@ public class TwoStepVerificationSetupActivity extends BaseFragment {
             }
         });
 
-        if (currentType == TYPE_EMAIL_CONFIRM) {
+        if (currentType == TYPE_EMAIL_CONFIRM && waysGramStep == null) {
             ActionBarMenu menu = actionBar.createMenu();
             ActionBarMenuItem item = menu.addItem(0, R.drawable.ic_ab_other);
             item.addSubItem(item_abort, LocaleController.getString(R.string.AbortPasswordMenu));
@@ -979,13 +1008,22 @@ public class TwoStepVerificationSetupActivity extends BaseFragment {
                 break;
             }
             case TYPE_VERIFY: {
+                if (waysGramInitialError != 0) {
+                    showWaysGramError(waysGramInitialError);
+                    waysGramInitialError = 0;
+                }
                 actionBar.setTitle(LocaleController.getString(R.string.PleaseEnterCurrentPassword));
                 titleTextView.setText(LocaleController.getString(R.string.PleaseEnterCurrentPassword));
                 descriptionText.setText(LocaleController.getString(R.string.CheckPasswordInfo));
 
                 descriptionText.setVisibility(View.VISIBLE);
                 actionBar.getTitleTextView().setAlpha(0.0f);
-                descriptionText2.setText(LocaleController.getString(R.string.ForgotPassword));
+                if (waysGramStep == null) {
+                    descriptionText2.setText(LocaleController.getString(R.string.ForgotPassword));
+                } else {
+                    descriptionText2.setVisibility(View.GONE);
+                    descriptionText.setText(LocaleController.getString(R.string.WaysGramCloudRequestInfo));
+                }
                 descriptionText2.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText2));
                 outlineTextFirstRow.setText(LocaleController.getString(R.string.LoginPassword));
                 editTextFirstRow.setContentDescription(LocaleController.getString(R.string.LoginPassword));
@@ -1083,6 +1121,20 @@ public class TwoStepVerificationSetupActivity extends BaseFragment {
                 titleTextView.setText(LocaleController.getString(R.string.VerificationCode));
                 outlineTextFirstRow.setVisibility(View.GONE);
                 keyboardView.setVisibility(View.VISIBLE);
+                if (waysGramStep != null) {
+                    descriptionText.setText(LocaleController.getString(R.string.WaysGramCloudCodeInfo));
+                    descriptionText.setVisibility(View.VISIBLE);
+                    floatingButton.setButtonVisible(false, false);
+                    bottomSkipButton.setVisibility(View.VISIBLE);
+                    bottomSkipButton.setText(LocaleController.getString(R.string.ResendCode));
+                    bottomSkipButton.setOnClickListener(v -> {
+                        if (waysGramResend != null) waysGramResend.run();
+                    });
+                    codeFieldContainer.setVisibility(View.VISIBLE);
+                    imageView.setAnimation(R.raw.tsv_setup_mail, 120, 120);
+                    imageView.playAnimation();
+                    break;
+                }
                 descriptionText.setText(LocaleController.formatString("EmailPasswordConfirmText2", R.string.EmailPasswordConfirmText2, currentPassword.email_unconfirmed_pattern != null ? currentPassword.email_unconfirmed_pattern : ""));
                 descriptionText.setVisibility(View.VISIBLE);
 
@@ -1291,6 +1343,12 @@ public class TwoStepVerificationSetupActivity extends BaseFragment {
 
     private void processNext() {
         if (getParentActivity() == null) {
+            return;
+        }
+        if (waysGramStep != null) {
+            String value = currentType == TYPE_EMAIL_CONFIRM ? codeFieldContainer.getCode()
+                    : editTextFirstRow == null ? "" : editTextFirstRow.getText().toString();
+            waysGramStep.submit(this, value);
             return;
         }
         switch (currentType) {

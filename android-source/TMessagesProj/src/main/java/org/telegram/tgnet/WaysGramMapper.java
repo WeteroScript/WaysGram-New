@@ -595,21 +595,51 @@ public class WaysGramMapper {
         if (!message.entities.isEmpty()) message.flags |= TLRPC.MESSAGE_FLAG_HAS_ENTITIES;
     }
 
+    public static String wireReaction(TLRPC.Reaction reaction) {
+        if (reaction instanceof TLRPC.TL_reactionEmoji) {
+            return WaysGramReactions.canonical(((TLRPC.TL_reactionEmoji) reaction).emoticon);
+        }
+        if (reaction instanceof TLRPC.TL_reactionCustomEmoji && ((TLRPC.TL_reactionCustomEmoji) reaction).document_id > 0) {
+            return "custom:" + ((TLRPC.TL_reactionCustomEmoji) reaction).document_id;
+        }
+        return "";
+    }
+
+    public static TLRPC.Reaction readWireReaction(String key) {
+        if (key.startsWith("custom:")) {
+            try {
+                long id = Long.parseLong(key.substring(7));
+                if (id > 0) {
+                    TLRPC.TL_reactionCustomEmoji value = new TLRPC.TL_reactionCustomEmoji();
+                    value.document_id = id;
+                    return value;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+            return null;
+        }
+        String emoji = WaysGramReactions.canonical(key);
+        if (!WaysGramReactions.contains(emoji)) return null;
+        TLRPC.TL_reactionEmoji value = new TLRPC.TL_reactionEmoji();
+        value.emoticon = emoji;
+        return value;
+    }
+
     private static void addReaction(TLRPC.TL_messageReactions reactions, String emoji, int count,
                                     JSONArray mine, java.util.HashSet<String> seen) {
         // The server keeps the Telegram spelling (with U+FE0F), the reaction catalog —
         // without it. Every emoji must enter TLRPC in the catalog form, otherwise the
         // chip finds neither the texture nor the animation and falls back to the font.
-        emoji = WaysGramReactions.canonical(emoji);
-        if (!WaysGramReactions.contains(emoji) || count <= 0 || !seen.add(emoji)) return;
-        TLRPC.TL_reactionEmoji emojiValue = new TLRPC.TL_reactionEmoji();
-        emojiValue.emoticon = emoji;
+        TLRPC.Reaction value = readWireReaction(emoji);
+        if (value == null || count <= 0) return;
+        String key = wireReaction(value);
+        if (!seen.add(key)) return;
         TLRPC.TL_reactionCount result = new TLRPC.TL_reactionCount();
-        result.reaction = emojiValue;
+        result.reaction = value;
         result.count = count;
         if (mine != null) {
             for (int i = 0; i < mine.length(); i++) {
-                if (emoji.equals(WaysGramReactions.canonical(mine.optString(i)))) {
+                if (key.equals(WaysGramReactions.canonical(mine.optString(i)))) {
                     result.flags |= TLObject.FLAG_0;
                     result.chosen = true;
                     result.chosen_order = i;
@@ -626,12 +656,10 @@ public class WaysGramMapper {
             JSONObject item = recent.optJSONObject(i);
             if (item == null) continue;
             long userId = item.optLong("user_id", 0);
-            String emoji = WaysGramReactions.canonical(item.optString("reaction", ""));
-            if (userId <= 0 || !WaysGramReactions.contains(emoji)) continue;
+            TLRPC.Reaction value = readWireReaction(item.optString("reaction", ""));
+            if (userId <= 0 || value == null) continue;
             TLRPC.TL_messagePeerReaction peerReaction = new TLRPC.TL_messagePeerReaction();
             peerReaction.peer_id = peerUser(userId);
-            TLRPC.TL_reactionEmoji value = new TLRPC.TL_reactionEmoji();
-            value.emoticon = emoji;
             peerReaction.reaction = value;
             peerReaction.big = item.optBoolean("big", false);
             peerReaction.unread = item.optBoolean("unread", false);

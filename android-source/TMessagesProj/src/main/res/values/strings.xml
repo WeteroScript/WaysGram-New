@@ -12041,4 +12041,15 @@
     <string name="WgCraftConsumeWarning">Crafting consumes the selected gifts even if it fails. On success, the new gift keeps the first gift’s number.</string>
     <string name="WgCraftCheckResult">Could not confirm the result. Check this attempt again.</string>
     <string name="WgCraftUnavailable">Crafting is unavailable.</string>
+    <string name="WgTransactionOther">Balance operation</string>
+    <string name="WgTransactionGiftPurchase">Gift purchase</string>
+    <string name="WgTransactionGiftSale">Gift sale</string>
+    <string name="WgTransactionGiftUpgrade">Gift upgrade</string>
+    <string name="WgTransactionAuctionBid">Auction bid</string>
+    <string name="WgTransactionRefund">Refund</string>
+    <string name="WgTransactionPaidMessage">Paid message</string>
+    <string name="WgTransactionPaidReaction">Paid reaction</string>
+    <string name="WgTransactionPaidMedia">Paid media</string>
+    <string name="WgTransactionSubscription">Channel subscription</string>
+    <string name="WgTransactionSponsoredPost">Sponsored post</string>
 </resources>

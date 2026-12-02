@@ -48,6 +48,8 @@ def test_win_is_atomic_and_locks_nfts_against_transfer_sale_and_duplicate_payout
         async with await client_for(app) as client:
             stakes = await client.get(PATH + "102/stakes", headers=headers(101))
             assert [gift["serial_number"] for gift in stakes.json()["opponent"]] == [SECOND]
+            assert stakes.json()["mine"][0]["owner_id"] == 101
+            assert stakes.json()["opponent"][0]["gift_name"] == "Game NFT"
             pending = await invite(client)
             assert pending["status"] == "pending"
             duplicate = await client.post(PATH + "102", headers=headers(ADMIN), json={"id": str(uuid4())})
@@ -55,6 +57,8 @@ def test_win_is_atomic_and_locks_nfts_against_transfer_sale_and_duplicate_payout
             assert (await act(client, pending, 101, "accept")).status_code == 409
             game = (await act(client, pending, 102, "accept")).json()["game"]
             assert game["turn"] == 101
+            assert game["inviter_gift_card"]["serial_number"] == FIRST
+            assert game["invitee_gift_card"]["serial_number"] == SECOND
             assert (await act(client, game, 102, "move", 0)).status_code == 409
             assert (await act(client, game, 101, "cancel")).status_code == 409
             transfer = await client.post("/api/gifts/transfer", headers=headers(101),

@@ -142,6 +142,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
     private boolean searchWas;
     private boolean searching;
     private final int chatAddType;
+    private final boolean privacyUsersOnly;
     private final boolean allowPremium;
     private final boolean allowMiniApps;
     private GroupCreateSpan selectedPremium;
@@ -234,6 +235,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         isCall = args.getBoolean("isCall", false);
         addToGroup = args.getBoolean("addToGroup", false);
         chatAddType = args.getInt("chatAddType", 0);
+        privacyUsersOnly = args.getBoolean("privacyUsersOnly", false);
         allowPremium = args.getBoolean("allowPremium", false);
         allowMiniApps = args.getBoolean("allowMiniapps", false);
         chatId = args.getLong("chatId");
@@ -815,7 +817,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         if (chatType == ChatObject.CHAT_TYPE_CHANNEL) {
             searchField.editText.setHint(getString(R.string.AddMutual));
         } else {
-            if (addToGroup || (adapter != null && adapter.noContactsStubRow == 0)) {
+            if (privacyUsersOnly || addToGroup || (adapter != null && adapter.noContactsStubRow == 0)) {
                 searchField.editText.setHint(getString(R.string.SearchForPeople));
             } else if (isAlwaysShare || isNeverShare) {
                 searchField.editText.setHint(getString(R.string.SearchForPeopleAndGroups));
@@ -1202,7 +1204,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             }
             if (isNeverShare || isAlwaysShare || isCall) {
                 ArrayList<TLRPC.Dialog> dialogs = getMessagesController().getAllDialogs();
-                if (isCall) {
+                if (isCall || privacyUsersOnly) {
                     for (int a = 0, N = dialogs.size(); a < N; a++) {
                         TLRPC.Dialog dialog = dialogs.get(a);
                         if (!DialogObject.isUserDialog(dialog.id) || addedContacts.contains(dialog.id)) {
@@ -1593,12 +1595,12 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             searchResult.clear();
             searchResultNames.clear();
             searchAdapterHelper.mergeResults(null);
-            searchAdapterHelper.queryServerSearch(null, true, isAlwaysShare || isNeverShare, false, false, false, 0, false, 0, 0);
+            searchAdapterHelper.queryServerSearch(null, true, !privacyUsersOnly && (isAlwaysShare || isNeverShare), false, false, false, 0, false, 0, 0);
             notifyDataSetChanged();
 
             if (!TextUtils.isEmpty(query)){
                 Utilities.searchQueue.postRunnable(searchRunnable = () -> AndroidUtilities.runOnUIThread(() -> {
-                    searchAdapterHelper.queryServerSearch(query, true, isAlwaysShare || isNeverShare, true, false, false, 0, false, 0, 0);
+                    searchAdapterHelper.queryServerSearch(query, true, !privacyUsersOnly && (isAlwaysShare || isNeverShare), true, false, false, 0, false, 0, 0);
                     Utilities.searchQueue.postRunnable(searchRunnable = () -> {
                         String search1 = query.trim().toLowerCase();
                         if (search1.isEmpty()) {
