@@ -30,7 +30,7 @@ PLUSH_PEPE_GIFT_ID = "5936013938331222567"
 # Upgrade attributes (models, patterns, backdrops) come straight from Telegram:
 # every model and pattern is a real TGS/WebM sticker document, so the client can play the
 # official art instead of tinting the gift picture.
-ATTRIBUTE_KINDS = ("model", "pattern", "backdrop")
+ATTRIBUTE_KINDS = ("model", "pattern", "backdrop", "craft_model")
 ATTRIBUTE_RARITIES = ("uncommon", "rare", "epic", "legendary")
 GIFT_ATTRIBUTE_TTL_SECONDS = 6 * 60 * 60
 # A preview is incomplete; retry sooner so transient Telegram failures don't pin
@@ -168,10 +168,7 @@ def _attribute_payloads(attributes: Any) -> list[dict[str, Any]]:
     for attribute in attributes or []:
         class_name = type(attribute).__name__
         if class_name == "StarGiftAttributeModel":
-            # Craft-only models are not obtainable through a normal upgrade.
-            if _value(attribute, "crafted", False):
-                continue
-            kind = "model"
+            kind = "craft_model" if _value(attribute, "crafted", False) else "model"
         elif class_name == "StarGiftAttributePattern":
             kind = "pattern"
         elif class_name == "StarGiftAttributeBackdrop":
@@ -787,6 +784,50 @@ class TelegramMTProtoGiftCatalog:
                 # Telegram can be temporarily unavailable: stale rows still describe
                 # the gift correctly, and the artwork cache keeps working offline.
                 return rows
+
+    async def crafting_metadata(self, database_path: Path | str, gift_id: str) -> dict[str, Any]:
+        """Read official collection data and a bounded market sample, with no gift mutations."""
+        rows = await self.attributes(database_path, gift_id, refresh=True)
+        state = await self.attribute_sync_state(database_path, gift_id)
+        models = [row for row in rows if row["kind"] == "craft_model" and row["document_id"]]
+        result = {
+            "source": state.get("source", ""),
+            "models": models,
+            "attribute_permilles": [],
+            "market_sample_count": 0,
+            "market_sample_with_chance": 0,
+        }
+        if not models:
+            return result
+        config = await self.attribute_client(functions.help.GetAppConfigRequest(hash=0))
+        values = _value(_value(config, "config"), "value") or []
+        for entry in values:
+            if _value(entry, "key") != "stargifts_craft_attribute_permilles":
+                continue
+            groups = _value(_value(entry, "value"), "value") or []
+            rates = [
+                [_value(number, "value") for number in (_value(group, "value") or [])]
+                for group in groups
+            ]
+            if len(rates) == 4 and all(
+                len(row) == n and all(type(value) in (int, float) and 0 <= value <= 1000
+                                      and int(value) == value for value in row)
+                for n, row in enumerate(rates, 1)
+            ):
+                result["attribute_permilles"] = [[int(value) for value in row] for row in rates]
+            break
+
+        sample = await self.attribute_client(functions.payments.GetResaleStarGiftsRequest(
+            gift_id=int(gift_id), offset="", limit=20, for_craft=True,
+        ))
+        collectibles = [gift for gift in (_value(sample, "gifts") or [])
+                        if _value(gift, "gift_id") == int(gift_id)]
+        result["market_sample_count"] = len(collectibles)
+        result["market_sample_with_chance"] = sum(
+            type(chance) is int and 0 <= chance <= 1000
+            for chance in (_value(gift, "craft_chance_permille") for gift in collectibles)
+        )
+        return result
 
     async def _attribute_document(
             self, database_path: Path | str, gift_id: str, document_id: int

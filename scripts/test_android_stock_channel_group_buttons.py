@@ -31,14 +31,17 @@ class StockChannelGroupButtonChecks(unittest.TestCase):
     def source(self, name):
         return self.archive.read(BASE + name).decode("utf-8")
 
-    def test_chat_menu_has_no_waysgram_items_and_keeps_stock_boost(self):
+    def test_chat_menu_keeps_stock_boost_and_limits_minigames_to_user_chats(self):
         chat = self.source("ui/ChatActivity.java")
         for prefix in (
-            "headerItem.lazilyAddSubItem(waysgram_",
             "items.add(LocaleController.getString(R.string.WaysGramPaidReactions));",
             "items.add(LocaleController.getString(R.string.WaysGramDiscussionGroup));",
         ):
             self.assertNotIn(prefix, chat, prefix)
+        self.assertEqual(chat.count("headerItem.lazilyAddSubItem(waysgram_"), 1)
+        self.assertIn("if (canPlayWaysGramGames()) {\n                headerItem.lazilyAddSubItem(waysgram_mini_games,", chat)
+        self.assertIn("chatMode == 0 && currentChat == null", chat)
+        self.assertIn("currentEncryptedChat == null && currentUser != null && !currentUser.bot", chat)
         self.assertIn(
             "if (ChatObject.isBoostSupported(currentChat) && (getUserConfig().isPremium()"
             " || ChatObject.isBoosted(chatInfo) || ChatObject.hasAdminRights(currentChat))) {",
@@ -82,7 +85,8 @@ class StockChannelGroupButtonChecks(unittest.TestCase):
             self.assertNotIn(token, editor, token)
         self.assertIn("ChatLinkActivity fragment = new ChatLinkActivity(chatId);", editor)
         self.assertIn(
-            "if (ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_MANAGE_WELCOME)) {",
+            "if (!org.telegram.tgnet.WaysGramTransport.ENABLED\n"
+            "                    && ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_MANAGE_WELCOME)) {",
             editor,
         )
         self.assertIn(

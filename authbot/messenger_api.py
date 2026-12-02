@@ -23,6 +23,9 @@ from typing import Any, Literal, Callable
 import aiosqlite
 from virtual_numbers import is_virtual_number, normalize_number
 import gift_names
+import gift_crafting
+import mini_games
+import sticker_packs
 import gift_model_fallbacks
 import waysgram_gifts  # noqa: F401  # our own shop gifts
 import db_split  # noqa: F401  # two-file database layout
@@ -496,6 +499,7 @@ def _normalize_uploaded_document(raw: bytes, filename: str) -> tuple[bytes, str,
 
 
 COLLECTIBLE_TRAITS_VERSION = gift_upgrades.TRAITS_VERSION
+TROJAN_HORSE_GIFT_ID = "5956308547863052791"
 
 
 def _collectible_trait_pool(
@@ -507,7 +511,8 @@ def _collectible_trait_pool(
 
 
 def _gift_supports_upgrade(gift_id: str, metadata: dict[str, Any] | None) -> bool:
-    if metadata and metadata.get("can_upgrade"):
+    # The base Trojan Horse became upgradeable after the bundled catalogue was captured.
+    if gift_id == TROJAN_HORSE_GIFT_ID or (metadata and metadata.get("can_upgrade")):
         return True
     # The bundled official pools also establish eligibility by exact Telegram ID
     # when the live catalog is absent. Never infer it from a display name.
@@ -2864,6 +2869,8 @@ async def init_messenger_storage(database_path: Path) -> None:
         except aiosqlite.OperationalError:
             # Lightweight import/test schemas may not create the Stars ledger yet.
             pass
+        await mini_games.init_storage(db, db_split.SCHEMA)
+        await gift_crafting.init_storage(db, db_split.SCHEMA)
         await db.commit()
 
 
@@ -4689,17 +4696,34 @@ def build_messenger_router(
         if not media_kind and mime_type.startswith("image/"):
             media_kind = "document"
 
+        return await store_document(uid, normalized, mime_type, extension, safe_name, media_kind, metadata)
+
+    async def store_document(
+        uid: int, normalized: bytes, mime_type: str, extension: str, safe_name: str,
+        media_kind: str, metadata: dict[str, Any], *, asset_id: str | None = None,
+    ) -> dict[str, Any]:
         now = int(time.time())
-        media_id = secrets.token_hex(16)
+        media_id = asset_id or secrets.token_hex(16)
         storage_name = media_id + extension
         file_path = media_storage_dir() / storage_name
+        pending_path = file_path.with_suffix("." + secrets.token_hex(16) + ".tmp") if asset_id else file_path
+        placed = not asset_id
+        response = {
+            "id": media_id, "mime_type": mime_type, "name": safe_name, "media_kind": media_kind,
+            "media_metadata": json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
+            "size_bytes": len(normalized), "url": f"/api/media/{media_id}",
+        }
         try:
-            # File I/O can be slow; do it before acquiring SQLite's write lock.
-            # Quota checking and metadata insertion remain atomic inside the transaction.
-            await asyncio.to_thread(file_path.write_bytes, normalized)
+            # Keep the existing file intact while two sessions reserve the same pack sticker.
+            await asyncio.to_thread(pending_path.write_bytes, normalized)
             async with aiosqlite.connect(db_path()) as db:
                 db.row_factory = aiosqlite.Row
                 await db.execute("BEGIN IMMEDIATE")
+                if asset_id:
+                    cur = await db.execute("SELECT 1 FROM media_assets WHERE id=? AND owner_telegram_id=?",
+                                           (media_id, uid))
+                    if await cur.fetchone() is not None:
+                        return response
                 cur = await db.execute(
                     """SELECT COALESCE(SUM(size_bytes),0) AS total_bytes,
                               SUM(CASE WHEN created_at>? THEN 1 ELSE 0 END) AS recent_uploads
@@ -4714,26 +4738,27 @@ def build_messenger_router(
                     await db.rollback()
                     raise HTTPException(status_code=429, detail="Слишком много загрузок. Повторите позже.")
 
+                if asset_id:
+                    pending_path.replace(file_path)
+                    placed = True
                 await db.execute(
                     """INSERT INTO media_assets
                        (id,owner_telegram_id,storage_name,mime_type,size_bytes,created_at,original_name,media_kind,media_metadata)
                        VALUES(?,?,?,?,?,?,?,?,?)""",
                     (media_id, uid, storage_name, mime_type, len(normalized), now, safe_name, media_kind,
-                     json.dumps(metadata, ensure_ascii=False, separators=(",", ":"))),
+                     response["media_metadata"]),
                 )
                 await db.commit()
         except Exception:
-            await asyncio.to_thread(file_path.unlink, missing_ok=True)
+            if placed:
+                await asyncio.to_thread(file_path.unlink, missing_ok=True)
             raise
-        return {
-            "id": media_id,
-            "mime_type": mime_type,
-            "name": safe_name,
-            "media_kind": media_kind,
-            "media_metadata": json.dumps(metadata, ensure_ascii=False, separators=(",", ":")),
-            "size_bytes": len(normalized),
-            "url": f"/api/media/{media_id}",
-        }
+        finally:
+            if asset_id:
+                await asyncio.to_thread(pending_path.unlink, missing_ok=True)
+        return response
+
+    sticker_packs.register_routes(router, current_user, bot_provider, lambda *args: fetch_telegram_sticker(*args), store_document)
 
     @router.get("/api/media/shared")
     async def list_shared_media(
@@ -6406,20 +6431,27 @@ def build_messenger_router(
             }
         return out
 
-    async def worn_gift_status(db: Any, uid: int) -> dict[str, Any] | None:
+    async def worn_gift_status(db: Any, uid: int, *, pinned: bool = False) -> dict[str, Any] | None:
+        selection = "profile_pinned=1" if pinned else "profile_worn=1"
         cur = await db.execute(
-            "SELECT id,serial_number,telegram_gift_id,gift_name,attributes_json FROM user_gifts WHERE owner_telegram_id=? AND profile_worn=1 AND profile_hidden=0",
+            f"""SELECT id,serial_number,telegram_gift_id,gift_name,attributes_json FROM user_gifts
+                WHERE owner_telegram_id=? AND profile_hidden=0 AND {selection}
+                ORDER BY profile_order IS NULL,profile_order,id DESC""",
             (uid,),
         )
-        row = await cur.fetchone()
-        if row is None:
+        for row in await cur.fetchall():
+            try:
+                traits = gift_upgrades.traits_of(json.loads(row[4] or "{}")) or {}
+            except (TypeError, ValueError):
+                traits = {}
+            pattern = traits.get("pattern") or traits.get("symbol")
+            if not pinned or isinstance(pattern, dict):
+                break
+        else:
             return None
-        try:
-            traits = gift_upgrades.traits_of(json.loads(row[4] or "{}")) or {}
-        except (TypeError, ValueError):
-            traits = {}
         gift_id = str(row[2] or "")
-        pattern = traits.get("pattern")
+        if isinstance(pattern, dict):
+            traits["pattern"] = pattern
         model = traits.get("model")
         if isinstance(pattern, dict):
             # Legacy rows can carry the model ID in both slots. Never repeat the
@@ -6553,8 +6585,24 @@ def build_messenger_router(
         "hide_read_marks": False,
         "new_noncontact_peers_require_premium": False,
         "display_gifts_button": True,
+        "disallow_unlimited_stargifts": False,
+        "disallow_limited_stargifts": False,
+        "disallow_unique_stargifts": False,
+        "disallow_stargifts_from_channels": False,
+        "disallow_premium_gifts": False,
         "noncontact_peers_paid_stars": 0,
     }
+
+    GIFT_PRIVACY_KEYS = (
+        "display_gifts_button", "disallow_unlimited_stargifts", "disallow_limited_stargifts",
+        "disallow_unique_stargifts", "disallow_stargifts_from_channels", "disallow_premium_gifts",
+    )
+
+    async def save_global_privacy(db: Any, uid: int, settings: dict[str, Any]) -> None:
+        await db.execute(
+            "INSERT INTO account_global_privacy VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET settings=excluded.settings",
+            (uid, json.dumps(settings)),
+        )
 
     async def global_privacy_settings(db: Any, uid: int) -> dict[str, Any]:
         cur = await db.execute("SELECT settings FROM account_global_privacy WHERE telegram_id=?", (uid,))
@@ -6586,6 +6634,7 @@ def build_messenger_router(
     async def set_global_privacy(payload: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
         uid = int((await current_user(authorization))["telegram_id"])
         async with aiosqlite.connect(db_path()) as db:
+            await db.execute("BEGIN IMMEDIATE")
             settings = await global_privacy_settings(db, uid)
             for key, default in GLOBAL_PRIVACY_DEFAULTS.items():
                 if key not in payload:
@@ -6601,20 +6650,21 @@ def build_messenger_router(
             if "noncontact_peers_paid_stars" in payload:
                 await sync_paid_stars(db, uid, int(settings["noncontact_peers_paid_stars"]))
                 settings["noncontact_peers_paid_stars"] = int(settings["noncontact_peers_paid_stars"])
-            await db.execute(
-                "INSERT INTO account_global_privacy VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET settings=excluded.settings",
-                (uid, json.dumps(settings)),
-            )
+            await save_global_privacy(db, uid, settings)
             await db.commit()
         return settings
 
     @router.get("/api/me/privacy/{setting}")
-    async def get_privacy(setting: str, authorization: str | None = Header(default=None)):
+    async def get_privacy(setting: str, include_gift_types: bool = False,
+                          authorization: str | None = Header(default=None)):
         uid = int((await current_user(authorization))["telegram_id"])
         if setting not in ("invites", "phone", "last-seen", "find-by-phone", "avatar", "bio", "birthday", "music", "voice", "forwards", "gift-autosave", "gifts", "calls", "calls-p2p", "paid-messages"):
             raise HTTPException(404, "PRIVACY_KEY_INVALID")
         async with aiosqlite.connect(db_path()) as db:
             rules = await privacy_rules(db, uid, setting)
+            if setting == "gifts" and include_gift_types:
+                settings = await global_privacy_settings(db, uid)
+                rules["gift_types"] = {key: settings[key] for key in GIFT_PRIVACY_KEYS}
             if setting == "paid-messages":
                 cur = await db.execute("SELECT exempt_users FROM dm_message_fees WHERE telegram_id=?", (uid,))
                 row = await cur.fetchone()
@@ -6638,11 +6688,29 @@ def build_messenger_router(
             if not isinstance(ids, list) or len(ids) > 200 or any(type(i) is not int or not 0 < i < 2**63 for i in ids):
                 raise HTTPException(400, "PRIVACY_RULE_INVALID")
             result[key] = list(dict.fromkeys(ids))
+        gift_types = payload.get("gift_types", {})
+        if setting == "gifts" and (
+            not isinstance(gift_types, dict)
+            or any(key not in GIFT_PRIVACY_KEYS or type(value) is not bool for key, value in gift_types.items())
+        ):
+            raise HTTPException(400, "PRIVACY_RULE_INVALID")
         async with aiosqlite.connect(db_path()) as db:
+            await db.execute("BEGIN IMMEDIATE")
             if setting == "invites":
                 await db.execute("INSERT INTO account_invite_privacy VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET rules=excluded.rules", (uid, json.dumps(result)))
             else:
                 await db.execute("INSERT INTO account_profile_privacy VALUES(?,?,?) ON CONFLICT(telegram_id,setting) DO UPDATE SET rules=excluded.rules", (uid, setting, json.dumps(result)))
+                if setting == "gifts":
+                    if payload.get("sync_autosave") is True:
+                        await db.execute(
+                            "INSERT INTO account_profile_privacy VALUES(?, 'gift-autosave', ?) "
+                            "ON CONFLICT(telegram_id,setting) DO UPDATE SET rules=excluded.rules",
+                            (uid, json.dumps(result)),
+                        )
+                    if gift_types:
+                        settings = await global_privacy_settings(db, uid)
+                        settings.update(gift_types)
+                        await save_global_privacy(db, uid, settings)
                 if setting == "paid-messages":
                     # allow-список штатного экрана = те, с кого плата не берётся.
                     await db.execute("UPDATE dm_message_fees SET exempt_users=? WHERE telegram_id=?",
@@ -6697,9 +6765,13 @@ def build_messenger_router(
             if is_virtual_number(number):
                 result["phone"] = number
         async with aiosqlite.connect(db_path()) as db:
+            result["display_gifts_button"] = (await global_privacy_settings(db, int(user["telegram_id"])))["display_gifts_button"]
             result["birthday"] = await profile_birthday(db, int(user["telegram_id"]))
             result["personal_channel"] = await profile_channel(db, int(user["telegram_id"]), int(user["telegram_id"]))
             result["worn_gift"] = await worn_gift_status(db, int(user["telegram_id"]))
+            result["profile_gift_pattern"] = None if result["worn_gift"] else await worn_gift_status(
+                db, int(user["telegram_id"]), pinned=True,
+            )
             result["usernames"] = await fragment_market.owned_usernames(
                 db, int(user["telegram_id"]), str(user.get("username") or "")
             )
@@ -6986,6 +7058,8 @@ def build_messenger_router(
             query = f"""SELECT id,serial_number,gift_id,telegram_gift_id,gift_name,gift_emoji,
                           telegram_gift_metadata_json,acquired_at,upgrade_level,attributes_json,
                           purchase_asset,purchase_price,profile_pinned,profile_worn,profile_hidden,
+                          (SELECT r.min_age_seconds FROM gift_crafting_rules r
+                            WHERE r.gift_id=user_gifts.telegram_gift_id) AS craft_min_age,
                           (SELECT p.supply FROM telegram_gift_prices p WHERE p.gift_id=user_gifts.telegram_gift_id) AS shop_supply,
                           (SELECT MAX(0, p.supply-p.sold) FROM telegram_gift_prices p WHERE p.gift_id=user_gifts.telegram_gift_id) AS shop_remaining,
                           EXISTS(SELECT 1 FROM gift_market_listings l
@@ -7052,7 +7126,7 @@ def build_messenger_router(
                         FROM gift_transactions t
                         JOIN (SELECT MAX(id) AS id FROM gift_transactions
                               WHERE to_telegram_id=? AND serial_number IN ({placeholders})
-                                AND event_type IN ('purchase','transfer','chat_send','fragment_deposit','market_sale','auction_sale')
+                                AND event_type IN ('purchase','transfer','chat_send','fragment_deposit','market_sale','auction_sale','mini_game')
                               GROUP BY serial_number) latest ON latest.id=t.id
                         LEFT JOIN accounts a ON a.telegram_id=CASE WHEN t.event_type='purchase'
                             THEN t.to_telegram_id ELSE t.from_telegram_id END AND a.is_banned=0
@@ -7074,12 +7148,18 @@ def build_messenger_router(
                 item = dict(row)
                 if fragment_only:
                     item["fragment_inventory"] = True
+                min_craft_age = item.pop("craft_min_age")
                 raw_attributes = item.pop("attributes_json", "{}")
                 try:
                     attributes = json.loads(raw_attributes or "{}")
                 except (TypeError, ValueError):
                     attributes = {}
                 item["attributes"] = attributes if isinstance(attributes, dict) else {}
+                if (viewer_id == owner_id and not fragment_only and min_craft_age is not None
+                        and not item["is_listed"] and not item["is_auctioned"] and item["upgrade_level"]):
+                    item["can_craft_at"] = gift_crafting.eligible_at(
+                        item["attributes"], item["acquired_at"], min_craft_age,
+                    )
                 raw_snapshot = item.pop("telegram_gift_metadata_json", "{}")
                 try:
                     snapshot = json.loads(raw_snapshot or "{}")
@@ -7118,13 +7198,13 @@ def build_messenger_router(
                     )
                     if _enrich_traits_documents(collectible, pool, documents, gift_id=gift_id):
                         await gift_db.execute(
-                            "UPDATE user_gifts SET attributes_json=? WHERE id=?",
+                            "UPDATE user_gifts SET attributes_json=? WHERE id=? AND attributes_json=?",
                             (
                                 json.dumps(
                                     item["attributes"], ensure_ascii=False,
                                     separators=(",", ":"),
                                 ),
-                                int(item.get("id") or 0),
+                                int(item.get("id") or 0), raw_attributes,
                             ),
                         )
                         await gift_db.commit()
@@ -7159,9 +7239,7 @@ def build_messenger_router(
                     and int(item.get("upgrade_level") or 0) == 0
                     and not collectible
                 )
-                item["waysgram_can_upgrade"] = bool(
-                    telegram_gift and telegram_gift.get("can_upgrade")
-                )
+                item["waysgram_can_upgrade"] = _gift_supports_upgrade(gift_id, metadata_by_id[gift_id])
                 # WaysGram charges a fixed price for an upgrade, so the client always shows
                 # the same amount instead of the Telegram catalog value.
                 item["upgrade_star_count"] = UPGRADE_PRICE_STARS
@@ -7314,13 +7392,23 @@ def build_messenger_router(
             await db.commit()
         return {"allowed_types": allowed}
 
-    async def require_gift_type(db: Any, recipient: int, upgrade_level: int = 0, attributes_json: str | None = None) -> None:
+    async def require_gift_type(db: Any, recipient: int, upgrade_level: int = 0,
+                                attributes_json: str | None = None, gift_id: str = "") -> None:
         try:
             attributes = json.loads(attributes_json or "{}")
         except (ValueError, TypeError):
             attributes = {}
         kind = "collectible" if int(upgrade_level or 0) > 0 or _has_collectible_traits(attributes) else "regular"
         if kind not in await gift_receive_rules(db, recipient):
+            raise HTTPException(403, "GIFT_TYPE_FORBIDDEN")
+        settings = await global_privacy_settings(db, recipient)
+        if kind == "collectible":
+            denied = settings["disallow_unique_stargifts"]
+        else:
+            gift = await _telegram_gift_metadata(db, gift_id) if gift_id else None
+            limited = bool(gift and gift.get("is_limited"))
+            denied = settings["disallow_limited_stargifts" if limited else "disallow_unlimited_stargifts"]
+        if denied:
             raise HTTPException(403, "GIFT_TYPE_FORBIDDEN")
 
     async def require_gift_delivery_allowed(db: Any, sender: int, recipient: int) -> None:
@@ -7385,7 +7473,8 @@ def build_messenger_router(
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
         user = await current_user(authorization)
-        return await gift_inventory(int(user["telegram_id"]), limit, offset, public=False)
+        uid = int(user["telegram_id"])
+        return await gift_inventory(uid, limit, offset, public=False, viewer_id=uid)
 
     @router.get("/api/me/fragment/gifts")
     async def my_fragment_gifts(
@@ -7901,8 +7990,10 @@ def build_messenger_router(
                     visible["last_seen_at"] = int(presence[0])
             personal_channel = await profile_channel(db, user_id, viewer_id)
             status = await worn_gift_status(db, user_id)
+            pinned_pattern = None if status else await worn_gift_status(db, user_id, pinned=True)
             rating = await profile_rating(db, user_id, now=int(time.time()), include_pending=viewer_id == user_id)
             profile = (await avatar_visible_rows(db, [row], viewer_id))[0]
+            profile["display_gifts_button"] = (await global_privacy_settings(db, user_id))["display_gifts_button"]
             profile["usernames"] = await fragment_market.owned_usernames(
                 db, user_id, str(row["username"] or "")
             )
@@ -7910,6 +8001,7 @@ def build_messenger_router(
         profile.update(visible)
         profile["personal_channel"] = personal_channel
         profile["worn_gift"] = status
+        profile["profile_gift_pattern"] = pinned_pattern
         profile["labels"] = await entity_labels("account", user_id)
         for contact in common_contacts:
             contact["labels"] = await entity_labels("account", int(contact["id"]))
@@ -8216,7 +8308,7 @@ def build_messenger_router(
                 owner = int(recipient)
                 await require_gift_delivery_allowed(db, uid, owner)
                 await require_free_dm(db, uid, owner)
-                await require_gift_type(db, owner)
+                await require_gift_type(db, owner, gift_id=gift_id)
             cur = await db.execute(
                 "UPDATE accounts SET stars=stars-?,updated_at=? WHERE telegram_id=? AND stars>=?",
                 (price, now, uid, price),
@@ -9013,7 +9105,7 @@ def build_messenger_router(
             for field in ("center_color", "edge_color", "pattern_color", "text_color"):
                 backdrop[field] = _optional_int(row.get(field))
             return backdrop
-        if kind not in ("model", "pattern"):
+        if kind not in ("model", "pattern", "craft_model"):
             return None
         document_id = int(row.get("document_id") or 0)
         if not document_id:
@@ -9032,6 +9124,32 @@ def build_messenger_router(
             ),
             "cached": _attribute_cached(provider, document_id),
         }
+
+    @router.get("/api/admin/telegram-gifts/{gift_id}/crafting")
+    async def inspect_telegram_gift_crafting(
+        gift_id: str, authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        if not is_admin_user(await current_user(authorization)):
+            raise HTTPException(403, "Требуются права администратора")
+        if not re.fullmatch(r"[0-9]{1,19}", gift_id) or not 0 < int(gift_id) < 2**63:
+            raise HTTPException(400, "Некорректный идентификатор подарка")
+        key = str(int(gift_id))
+        provider = _gift_provider()
+        if waysgram_gifts.is_waysgram_gift(key):
+            raise HTTPException(404, "У этой коллекции нет источника в Telegram")
+        if provider is None:
+            raise HTTPException(503, "Каталог подарков Telegram недоступен")
+        try:
+            data = await asyncio.wait_for(provider.crafting_metadata(db_path(), key), timeout=25)
+        except Exception as error:
+            LOGGER.warning("Telegram crafting metadata request failed for %s: %s", key, type(error).__name__)
+            raise HTTPException(502, "Не удалось получить данные крафта Telegram") from error
+        models = [_attribute_json(key, row, provider) for row in data["models"]]
+        async with aiosqlite.connect(db_path()) as db:
+            cursor = await db.execute("SELECT chance_permille,min_age_seconds FROM gift_crafting_rules WHERE gift_id=?", (key,))
+            rule = await cursor.fetchone()
+        return {**data, "gift_id": key, "models": [model for model in models if model is not None],
+                "rule": {"chance_permille": rule[0], "min_age_seconds": rule[1]} if rule else None}
 
     @router.get("/api/telegram/gifts/{gift_id}/attributes")
     async def telegram_gift_attributes(
@@ -9082,7 +9200,7 @@ def build_messenger_router(
                 models.append(item)
             elif item["kind"] == "pattern":
                 patterns.append(item)
-            else:
+            elif item["kind"] == "backdrop":
                 backdrops.append(item)
         if not models and not patterns and not backdrops:
             raise HTTPException(status_code=404, detail="У подарка нет атрибутов улучшения")
@@ -9381,7 +9499,7 @@ def build_messenger_router(
                 raise HTTPException(status_code=400, detail="Нельзя передать подарок самому себе")
             await require_gift_delivery_allowed(db, uid, target_id)
             cur = await db.execute(
-                """SELECT id,gift_name,upgrade_level,attributes_json FROM user_gifts
+                """SELECT id,gift_name,upgrade_level,attributes_json,telegram_gift_id FROM user_gifts
                    WHERE serial_number=? AND owner_telegram_id=?""",
                 (serial, uid),
             )
@@ -9389,7 +9507,8 @@ def build_messenger_router(
             if not gift:
                 await db.rollback()
                 raise HTTPException(status_code=404, detail="Подарок не найден в вашем инвентаре")
-            await require_gift_type(db, target_id, gift["upgrade_level"], gift["attributes_json"])
+            await mini_games.require_unlocked(db, serial)
+            await require_gift_type(db, target_id, gift["upgrade_level"], gift["attributes_json"], gift["telegram_gift_id"])
             cur = await db.execute(
                 "SELECT 1 FROM gift_market_listings WHERE serial_number=? AND status='active'",
                 (serial,),
@@ -9665,6 +9784,7 @@ def build_messenger_router(
         async with aiosqlite.connect(db_path()) as db:
             db.row_factory = aiosqlite.Row
             await db.execute("BEGIN IMMEDIATE")
+            await mini_games.require_unlocked(db, serial)
             await settle_due_collectible_auctions(db, now)
             cur = await db.execute(
                 """SELECT id,gift_name,telegram_gift_id,upgrade_level,attributes_json
@@ -10087,6 +10207,7 @@ def build_messenger_router(
             if gift is None or (int(gift["owner_telegram_id"] or 0) != uid and not authorized_deposit):
                 await db.rollback()
                 raise HTTPException(status_code=404, detail="Подарок не найден в вашем инвентаре")
+            await mini_games.require_unlocked(db, serial)
             cur = await db.execute(
                 "SELECT id,status FROM gift_market_listings WHERE serial_number=?",
                 (serial,),
@@ -10295,6 +10416,12 @@ def build_messenger_router(
         metadata = await _telegram_gift_metadata(db, gift_id)
         if not _gift_supports_upgrade(gift_id, metadata):
             raise HTTPException(status_code=409, detail="Для этого подарка нет улучшения в Telegram")
+        if gift_id == TROJAN_HORSE_GIFT_ID:
+            rows = await _gift_attribute_rows(db, gift_id)
+            if not all(len(rows.get(kind, [])) >= gift_upgrades.MIN_LIVE_ROWS
+                       for kind in ("model", "pattern", "backdrop")):
+                schedule_attribute_sync(gift_id)
+                raise HTTPException(503, "Модели Hoarse Horse ещё загружаются. Попробуйте позже.")
 
     async def roll_gift_upgrade(db: Any, gift: Any, serial: str, attributes: dict, now: int):
         new_level = 1
@@ -11337,6 +11464,7 @@ def build_messenger_router(
             gift = await cur.fetchone()
             if gift is None:
                 raise HTTPException(404, "Подарок не найден в вашем инвентаре")
+            await mini_games.require_unlocked(db, serial)
             attributes = saved_gift_attributes(gift["attributes_json"])
             if attributes.get("refunded") or not (gift["upgrade_level"] or _has_collectible_traits(attributes)):
                 raise HTTPException(409, "Передать каналу можно только доступный коллекционный подарок")
@@ -12402,8 +12530,6 @@ def build_messenger_router(
                                              authorization: str | None = Header(default=None)):
         """Настройки реакций канала: включены ли, сколько и какие именно эмодзи."""
         uid = int((await current_user(authorization))["telegram_id"])
-        if not await can_manage_channel(channel_id, uid):
-            raise HTTPException(403, "CHANNEL_FORBIDDEN")
         fields: list[str] = []
         values: list[Any] = []
         if "enabled" in payload:
@@ -12427,11 +12553,16 @@ def build_messenger_router(
             ):
                 raise HTTPException(400, "INVALID_REACTIONS")
             fields.append("available_reactions=?")
-            values.append(json.dumps(list(dict.fromkeys(item.strip() for item in reactions)), ensure_ascii=False))
+            canonical = _reaction_catalog(ALL_REACTIONS)
+            unique = dict.fromkeys(canonical.get(_reaction_key(item.strip()), item.strip()) for item in reactions)
+            values.append(json.dumps(list(unique), ensure_ascii=False))
         if not fields:
             raise HTTPException(400, "INVALID_REACTIONS_SETTING")
         values.append(channel_id)
         async with aiosqlite.connect(db_path()) as db:
+            await db.execute("BEGIN IMMEDIATE")
+            if not await channel_has_right(db, channel_id, uid, 64):
+                raise HTTPException(403, "CHANNEL_FORBIDDEN")
             cur = await db.execute("UPDATE channels SET " + ",".join(fields) + " WHERE id=?", values)
             if not cur.rowcount:
                 raise HTTPException(404, "CHANNEL_NOT_FOUND")
@@ -12999,7 +13130,9 @@ def build_messenger_router(
                     or any(not isinstance(item, str) or not item.strip() or len(item) > 32 for item in reactions)):
                 raise HTTPException(400, "INVALID_REACTIONS")
             fields.append("available_reactions=?")
-            values.append(json.dumps(list(dict.fromkeys(item.strip() for item in reactions)), ensure_ascii=False))
+            canonical = _reaction_catalog(ALL_REACTIONS)
+            unique = dict.fromkeys(canonical.get(_reaction_key(item.strip()), item.strip()) for item in reactions)
+            values.append(json.dumps(list(unique), ensure_ascii=False))
         if not fields:
             raise HTTPException(400, "INVALID_REACTIONS_SETTING")
         async with aiosqlite.connect(db_path()) as db:
@@ -13135,79 +13268,6 @@ def build_messenger_router(
                 for item in items:
                     item["can_delete"] = archive or item["author_id"] == uid
             return result
-
-    async def require_welcome_manager(db: Any, scope: str, chat_id: int, uid: int) -> None:
-        """Приветственные сообщения правит тот, кто может менять информацию о чате."""
-        if scope == "group":
-            if not group_has_right(await require_group_member(db, chat_id, uid), 1):
-                raise HTTPException(403, "CHAT_ADMIN_REQUIRED")
-        elif not await can_manage_channel(chat_id, uid):
-            raise HTTPException(403, "CHAT_ADMIN_REQUIRED")
-
-    @router.get("/api/chats/{scope}/{chat_id}/welcome")
-    async def list_welcome_messages(scope: Literal["group", "channel"], chat_id: int,
-                                    authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        """`ephemeral.getWelcomeMessages`: без него экран «Welcome message» крутил загрузку вечно."""
-        uid = int((await current_user(authorization))["telegram_id"])
-        async with aiosqlite.connect(db_path()) as db:
-            db.row_factory = aiosqlite.Row
-            await db.execute("BEGIN")
-            await require_welcome_manager(db, scope, chat_id, uid)
-            cur = await db.execute("""SELECT id,author_id,body,entities,created_at FROM main.chat_welcome_messages
-                WHERE scope=? AND chat_id=? ORDER BY id LIMIT 20""", (scope, chat_id))
-            rows = [dict(row) for row in await cur.fetchall()]
-        for row in rows:
-            try:
-                row["entities"] = json.loads(row["entities"] or "[]")
-            except (TypeError, ValueError):
-                row["entities"] = []
-        digest = 0
-        for row in rows:
-            digest = (digest * 31 + int(row["id"]) * 7 + len(row["body"])) & 0x7FFFFFFFFFFFFFFF
-        return {"messages": rows, "hash": digest}
-
-    @router.post("/api/chats/{scope}/{chat_id}/welcome", status_code=201)
-    async def add_welcome_message(scope: Literal["group", "channel"], chat_id: int, payload: dict[str, Any],
-                                  authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        uid = int((await current_user(authorization))["telegram_id"])
-        body = payload.get("message", "")
-        entities = payload.get("entities", [])
-        if not isinstance(body, str) or not 1 <= len(body.strip()) <= 4096:
-            raise HTTPException(400, "MESSAGE_EMPTY")
-        if not isinstance(entities, list):
-            raise HTTPException(400, "MESSAGE_EMPTY")
-        now = int(time.time())
-        async with aiosqlite.connect(db_path()) as db:
-            db.row_factory = aiosqlite.Row
-            await db.execute("BEGIN IMMEDIATE")
-            await require_welcome_manager(db, scope, chat_id, uid)
-            cur = await db.execute("SELECT COUNT(*) FROM main.chat_welcome_messages WHERE scope=? AND chat_id=?",
-                                   (scope, chat_id))
-            if (await cur.fetchone())[0] >= 5:
-                raise HTTPException(429, "WELCOME_MESSAGES_TOO_MUCH")
-            cur = await db.execute("""INSERT INTO main.chat_welcome_messages(scope,chat_id,author_id,body,entities,created_at)
-                VALUES(?,?,?,?,?,?)""",
-                (scope, chat_id, uid, body, json.dumps(entities, ensure_ascii=False), now))
-            message_id = int(cur.lastrowid)
-            await db.commit()
-        return {"id": message_id, "author_id": uid, "body": body, "entities": entities, "created_at": now}
-
-    @router.delete("/api/chats/{scope}/{chat_id}/welcome")
-    async def delete_welcome_messages(scope: Literal["group", "channel"], chat_id: int,
-                                      message_id: int = Query(default=0, ge=0),
-                                      authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        uid = int((await current_user(authorization))["telegram_id"])
-        async with aiosqlite.connect(db_path()) as db:
-            await db.execute("BEGIN IMMEDIATE")
-            await require_welcome_manager(db, scope, chat_id, uid)
-            if message_id:
-                await db.execute("DELETE FROM main.chat_welcome_messages WHERE scope=? AND chat_id=? AND id=?",
-                                 (scope, chat_id, message_id))
-            else:
-                await db.execute("DELETE FROM main.chat_welcome_messages WHERE scope=? AND chat_id=?",
-                                 (scope, chat_id))
-            await db.commit()
-        return {"deleted": True}
 
     @router.put("/api/chats/{scope}/{chat_id}/wallpaper")
     async def set_chat_wallpaper(scope: Literal["group", "channel"], chat_id: int, payload: dict[str, Any],
@@ -16431,8 +16491,9 @@ def build_messenger_router(
             if gift is None:
                 await db.rollback()
                 raise HTTPException(status_code=404, detail="Подарок не найден в вашем инвентаре")
+            await mini_games.require_unlocked(db, serial)
             if not deposit:
-                await require_gift_type(db, recipient_id, gift["upgrade_level"], gift["attributes_json"])
+                await require_gift_type(db, recipient_id, gift["upgrade_level"], gift["attributes_json"], gift["telegram_gift_id"])
             cur = await db.execute(
                 "SELECT 1 FROM gift_market_listings WHERE serial_number=? AND status='active'",
                 (serial,),
@@ -22494,4 +22555,13 @@ def build_messenger_router(
         notification_wakeup=push_wakeup,
     )
 
+    def is_game_collectible(level: int, attributes: str) -> bool:
+        gift = saved_gift_attributes(attributes)
+        return not gift.get("refunded") and (int(level or 0) > 0 or _has_collectible_traits(gift))
+
+    gift_crafting.register_routes(router, db_path, current_user, is_admin_user, _gift_provider,
+                                  _assign_unique_number, idempotency_descriptor, idempotency_lookup,
+                                  idempotency_store, record_event)
+    mini_games.register_routes(router, db_path, current_user, is_game_collectible,
+                               fragment_deposit.is_deposit_target, apply_gift_autosave)
     return router

@@ -227,7 +227,7 @@ WaysGram. Владение хранится в `collectibles` и заселяе�
 
 **Основной источник — MTProto `payments.getStarGifts`.** AuthBot авторизует бота с `BOT_TOKEN`, `TELEGRAM_API_ID` и `TELEGRAM_API_HASH`. Сессионный файл бота хранится в `data/`, исключён из Git и получает права владельца процесса. Коды входа пользователей WaysGram для каталога не используются.
 
-**Модели и узоры улучшений требуют отдельной сессии Telegram-пользователя.** Реальные запросы `payments.getStarGiftUpgradeAttributes` и `payments.getStarGiftUpgradePreview` от бота отклоняются Telegram с `BotMethodInvalidError`. При желании оператор может предоставить предварительно авторизованную пользовательскую Telethon StringSession в секретной переменной `WAYSGRAM_GIFT_USER_SESSION`. Эта сессия используется только для получения атрибутов и загрузки их файлов; обычный каталог остаётся на bot-сессии. Без неё другие функции работают, но новый набор моделей через бота недоступен.
+**Модели и узоры улучшений требуют отдельной сессии Telegram-пользователя.** Реальные запросы `payments.getStarGiftUpgradeAttributes` и `payments.getStarGiftUpgradePreview` от бота отклоняются Telegram с `BotMethodInvalidError`. При желании оператор может предоставить предварительно авторизованную пользовательскую Telethon StringSession в секретной переменной `WAYSGRAM_GIFT_USER_SESSION`. Пользовательская сессия загружает атрибуты, анимации и данные крафта. Обычный каталог остаётся на bot-сессии. Без неё другие функции работают, но новый набор моделей через бота недоступен.
 
 **Безопасность:** StringSession предоставляет полный доступ к Telegram-аккаунту, не только к подаркам. Используйте отдельный доверенный аккаунт оператора, а не аккаунт пользователя WaysGram; не отправляйте сессию, API hash, коды или пароли в чат, Git или журналы. При компрометации завершите соответствующий сеанс в настройках Telegram и создайте новый. Настраивайте только на доверенном хостинге с приватными переменными окружения.
 
@@ -332,3 +332,9 @@ Manual message translation is optional and uses `OPENAI_API_KEY` and `WAYSGRAM_T
 
 Voice transcription is optional. Configure `OPENAI_API_KEY` in the AuthBot host environment to enable it. The WaysGram client asks for explicit confirmation before sending an audio attachment to OpenAI. The resulting transcript is cached in the messenger database for that media item; removing an unused media item also removes its cached transcript.
 
+
+### Крафт коллекционных подарков WaysGram
+
+Проверка данных коллекции доступна администратору через `GET /api/admin/telegram-gifts/{gift_id}/crafting`. Ответ включает модели для крафта, правила наследования атрибутов Telegram и сохранённое правило WaysGram, если оно уже задано.
+
+Для включения коллекции отправьте `PUT` на тот же адрес с целыми полями `chance_permille` от 1 до 1000 и `min_age_seconds` от 0. Это местный шанс для одного ингредиента и минимальный возраст с момента улучшения. Для старого подарка без даты улучшения используется дата получения. AuthBot включает коллекцию после проверки модели для крафта, узоров, фонов и правил наследования Telegram. `DELETE` на том же адресе выключает новые попытки для коллекции.

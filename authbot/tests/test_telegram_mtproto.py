@@ -669,7 +669,56 @@ def test_crafted_models_are_not_regular_upgrade_candidates() -> None:
     crafted = StarGiftAttributeModel("Craft only", _attribute_document(7009), StarGiftAttributeRarity(1))
     crafted.crafted = True
     normal = StarGiftAttributeModel("Normal", _attribute_document(7001), StarGiftAttributeRarity(1))
-    assert [row["name"] for row in _attribute_payloads([crafted, normal])] == ["Normal"]
+    rows = _attribute_payloads([crafted, normal])
+    assert [(row["kind"], row["name"], row["position"]) for row in rows] == [
+        ("craft_model", "Craft only", 0), ("model", "Normal", 0),
+    ]
+
+
+def test_crafting_metadata_uses_existing_session_and_preserves_craft_artwork(tmp_path: Path) -> None:
+    from telethon.tl import types
+
+    class FakeCraftClient(FakeAttributeClient):
+        async def __call__(self, request):
+            if type(request).__name__ == "GetAppConfigRequest":
+                rates = [[100], [150, 300], [200, 400, 600], [250, 500, 750, 1000]]
+                groups = [types.JsonArray([types.JsonNumber(value) for value in row]) for row in rates]
+                return types.help.AppConfig(0, types.JsonObject([
+                    types.JsonObjectValue("stargifts_craft_attribute_permilles", types.JsonArray(groups)),
+                ]))
+            if type(request).__name__ == "GetResaleStarGiftsRequest":
+                assert request.for_craft and request.limit == 20
+                return SimpleNamespace(gifts=[
+                    SimpleNamespace(gift_id=123456789, craft_chance_permille=123),
+                    SimpleNamespace(gift_id=123456789, craft_chance_permille=None),
+                    SimpleNamespace(gift_id=1, craft_chance_permille=900),
+                ])
+            return await super().__call__(request)
+
+    async def scenario() -> None:
+        database = tmp_path / "waysgram.sqlite3"
+        await _prepare_database(database)
+        client = FakeCraftClient()
+        crafted = StarGiftAttributeModel("Craft only", _attribute_document(7009), StarGiftAttributeRarity(1))
+        crafted.crafted = True
+        client.attributes.append(crafted)
+        provider = TelegramMTProtoGiftCatalog(FakeMTProtoClient(), database, attribute_client=client)
+        data = await provider.crafting_metadata(database, "123456789")
+        assert data["source"] == "full"
+        assert [row["document_id"] for row in data["models"]] == [7009]
+        assert data["attribute_permilles"][2] == [200, 400, 600]
+        assert data["market_sample_count"] == 2
+        assert data["market_sample_with_chance"] == 1
+        async with aiosqlite.connect(database) as db:
+            from messenger_api import _gift_attribute_rows
+            ordinary = await _gift_attribute_rows(db, "123456789")
+            assert 7009 not in {row["document_id"] for row in ordinary["model"]}
+        restarted = TelegramMTProtoGiftCatalog(FakeMTProtoClient(), database, attribute_client=client)
+        content, _ = await restarted.download_attribute(database, "123456789", 7009)
+        assert content.startswith(b"\x1f\x8b")
+        assert client.downloads[-1].id == 7009
+
+    asyncio.run(scenario())
 
 
 def test_sold_out_artwork_works_when_catalog_request_fails(tmp_path: Path) -> None:

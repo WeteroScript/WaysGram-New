@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""«Welcome message» отвечает, а не крутит бесконечную загрузку.
-
-С устройства: экран «Welcome message» в канале и группе висит на загрузке. Экран ждёт
-ответ `ephemeral.getWelcomeMessages`, а транспорт его не обслуживал — `WaysGramExtras`
-возвращал null, ответ не приходил, загрузчик ждал вечно.
-"""
+"""WaysGram hides the group and channel welcome editor."""
 import io
 import unittest
 import zipfile
@@ -26,40 +21,15 @@ class WelcomeMessages(unittest.TestCase):
     def tearDownClass(cls):
         cls.archive.close()
 
-    @staticmethod
-    def body(source, signature):
-        start = source.index(signature)
-        return source[start:source.index('\n    }', start)]
-
-    def test_transport_answers_the_welcome_screen(self):
-        self.assertIn('import org.telegram.tgnet.tl.TL_ephemeral;', self.extras)
+    def test_existing_welcome_screen_gets_an_empty_result(self):
         self.assertIn('request instanceof TL_ephemeral.TL_getWelcomeMessages', self.extras)
-        self.assertIn('request instanceof TL_ephemeral.TL_deleteWelcomeMessage', self.extras)
-        self.assertIn('request instanceof TL_ephemeral.TL_deleteAllWelcomeMessages', self.extras)
-        self.assertIn('((TL_ephemeral.TL_sendMessage) request).welcome', self.extras)
+        self.assertIn('return new TL_ephemeral.TL_welcomeMessages();', self.extras)
+        self.assertNotIn('sendWelcomeMessage(', self.extras)
 
-    def test_empty_list_is_a_normal_answer(self):
-        body = self.body(self.extras, 'private static TLObject welcomeMessages(')
-        self.assertIn('TL_ephemeral.TL_welcomeMessages out = new TL_ephemeral.TL_welcomeMessages();', body)
-        self.assertIn('new TL_ephemeral.TL_welcomeMessagesNotModified()', body)
-        self.assertIn('"/api/chats/" + peer.scope + "/" + peer.chatId + "/welcome"', body)
-
-    def test_created_message_is_returned_as_an_ephemeral_update(self):
-        body = self.body(self.extras, 'private static TLObject sendWelcomeMessage(')
-        self.assertIn('TL_update.TL_updateNewEphemeralMessage update', body)
-        self.assertIn('update.message = ephemeral(account, row, peer, selfId);', body)
-        built = self.body(self.extras, 'private static TL_ephemeral.TL_ephemeralMessage ephemeral(')
-        self.assertIn('message.welcome = true;', built)
-        self.assertIn('message.peer_id = chatPeer;', built)
-
-    def test_server_serves_the_welcome_screen(self):
-        for route in ('@router.get("/api/chats/{scope}/{chat_id}/welcome")',
-                      '@router.post("/api/chats/{scope}/{chat_id}/welcome", status_code=201)',
-                      '@router.delete("/api/chats/{scope}/{chat_id}/welcome")'):
-            self.assertIn(route, self.server)
-        self.assertIn('CREATE TABLE IF NOT EXISTS main.chat_welcome_messages', self.server)
-        handler = self.server[self.server.index('async def require_welcome_manager('):]
-        self.assertIn('CHAT_ADMIN_REQUIRED', handler[:600])
+    def test_welcome_routes_and_setting_are_disabled(self):
+        edit = self.archive.read(TGNET.replace('tgnet/', 'ui/') + 'ChatEditActivity.java').decode('utf-8')
+        self.assertNotIn('/api/chats/{scope}/{chat_id}/welcome', self.server)
+        self.assertIn('if (!org.telegram.tgnet.WaysGramTransport.ENABLED\n                    && ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_MANAGE_WELCOME))', edit)
 
 
 if __name__ == '__main__':

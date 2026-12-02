@@ -3505,3 +3505,91 @@ def test_recipient_gift_type_filter_applies_before_purchase_and_transfer(env):
             assert (await client.post('/api/gifts/transfer', headers=sender, json=delivery)).status_code == 200
 
     run(scenario())
+
+
+def test_pinned_gift_can_style_profile_without_setting_status(env) -> None:
+    path, app = env
+    serial = "WG-000000000001"
+    with db_split.sqlite_connect(path) as db:
+        db.execute("""INSERT INTO user_gifts(serial_number,gift_name,owner_telegram_id,acquired_at,
+                   upgrade_level,attributes_json) VALUES(?,'Gift',101,1,1,?)""",
+                   (serial, json.dumps({"collectible_traits": {
+                       "model": {"name": "Model", "document_id": 100},
+                       "symbol": {"name": "Legacy Pattern", "document_id": 101},
+                   }})))
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            response = await client.put(f"/api/me/gifts/{serial}/pin", headers=headers(101), json={"pinned": True})
+            assert response.status_code == 200, response.text
+            pinned = (await client.get("/api/users/101", headers=headers(102))).json()
+            assert pinned["worn_gift"] is None
+            assert pinned["profile_gift_pattern"]["traits"]["pattern"]["document_id"] == 101
+            response = await client.put(f"/api/me/gifts/{serial}/visibility", headers=headers(101), json={"visible": False})
+            assert response.status_code == 200, response.text
+            hidden = (await client.get("/api/users/101", headers=headers(102))).json()
+            assert hidden["profile_gift_pattern"] is None
+
+    run(scenario())
+
+
+def test_hoarse_horse_shows_upgrade_with_stale_catalogue_and_waits_for_artwork(env) -> None:
+    path, app = env
+    serial = "WG-000000000001"
+    with db_split.sqlite_connect(path) as db:
+        db.execute("""INSERT INTO user_gifts
+            (serial_number,gift_name,owner_telegram_id,acquired_at,telegram_gift_id)
+            VALUES(?,'Trojan Horse',101,1,?)""", (serial, messenger_api.TROJAN_HORSE_GIFT_ID))
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            inventory = (await client.get("/api/me/gifts", headers=headers(101))).json()
+            assert inventory["gifts"][0]["can_upgrade"]
+            before = (await client.get("/api/me", headers=headers(101))).json()["stars"]
+            result = await client.post(f"/api/gifts/{serial}/upgrade", headers=headers(101), json={})
+            assert result.status_code == 503
+            assert (await client.get("/api/me", headers=headers(101))).json()["stars"] == before
+
+    run(scenario())
+
+
+def test_crafting_diagnostics_are_admin_only_and_exclude_craft_models_from_upgrades(env) -> None:
+    path, _ = env
+    gift_id = "5936013938331222567"
+
+    class CraftProvider:
+        async def attributes(self, database, key, refresh=False):
+            return [
+                {"kind": "model", "name": "Upgrade", "document_id": 7001},
+                {"kind": "craft_model", "name": "Craft", "document_id": 7002},
+            ]
+
+        async def crafting_metadata(self, database, key):
+            return {
+                "models": (await self.attributes(database, key))[1:],
+                "source": "full",
+                "attribute_permilles": [[100], [150, 300], [200, 400, 600], [250, 500, 750, 1000]],
+                "market_sample_count": 1,
+                "market_sample_with_chance": 1,
+            }
+
+    app = FastAPI()
+    app.include_router(build_messenger_router(
+        path, bot_module.Store(path), FakeBot, bot_module.account_is_banned,
+        mtproto_gift_provider=CraftProvider, admin_id=ADMIN,
+    ))
+
+    async def scenario() -> None:
+        async with await client_for(app) as client:
+            url = f"/api/admin/telegram-gifts/{gift_id}/crafting"
+            assert (await client.get(url, headers=headers(101))).status_code == 403
+            data = await client.get(url, headers=headers(ADMIN))
+            assert data.status_code == 200, data.text
+            assert data.json()["models"][0]["url"] == f"/api/telegram/gifts/{gift_id}/attributes/7002"
+            assert data.json()["market_sample_with_chance"] == 1
+            upgrade = await client.get(f"/api/telegram/gifts/{gift_id}/attributes", headers=headers(101))
+            assert upgrade.status_code == 200, upgrade.text
+            assert [row["document_id"] for row in upgrade.json()["models"]] == [7001]
+            assert upgrade.json()["backdrops"] == []
+
+    run(scenario())

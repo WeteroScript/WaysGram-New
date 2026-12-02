@@ -325,13 +325,32 @@ class AndroidGiftSourceChecks(unittest.TestCase):
         self.assertIn('isWaysGramWornGift(status)', profile)
         self.assertIn('R.drawable.filled_crown_on', profile)
 
+    def test_waysgram_crafting_uses_native_picker_and_result_animation(self):
+        sheet = self.source("ui/Stars/StarGiftSheet.java")
+        bridge = self.source("ui/Stars/WaysGramGiftCrafting.java")
+        selector = self.source("ui/Gifts/ResaleGiftsFragment.java")
+        self.assertIn("openWaysGramCrafting(giftUnique, clear)", sheet)
+        self.assertIn("switchPage(PAGE_CRAFTING, true)", sheet)
+        self.assertIn("view.setOnCraft((gifts, whenDone, onError) -> session.submit", sheet)
+        self.assertIn("whenDone.run(result.gift", sheet)
+        self.assertIn("whenDone.run(null, null)", sheet)
+        self.assertIn("new Cube3D.AnimSequence(cube)", sheet)
+        self.assertIn("R.raw.gift_broken", sheet)
+        self.assertIn("new ResaleGiftsFragment.SelectGiftSheet", sheet)
+        self.assertIn("list.gifts.addAll(owned);", selector)
+        self.assertIn("if (!ownedOnly)", selector)
+        self.assertIn('"/api/gifts/craft/" + serial', bridge)
+        self.assertIn('request.optString("key")', bridge)
+        self.assertIn("attribute_permilles", bridge)
+
     def test_worn_pattern_uses_resolved_artwork_not_an_unloaded_status_id(self):
         profile = self.source("ui/ProfileActivity.java")
         bridge = self.source("tgnet/WaysGramProfile.java")
-        self.assertIn("WaysGramProfile.wornPatternDocument(currentAccount, status.collectible_id)", profile)
+        self.assertIn("WaysGramProfile.wornPatternDocument(currentAccount, profilePattern.collectible_id)", profile)
         self.assertIn("emoji.set(document, AnimatedEmojiDrawable.CACHE_TYPE_ALERT_PREVIEW_STATIC", profile)
         self.assertIn("ColorUtils.calculateContrast(tint", profile)
         self.assertIn("rememberWornPattern(account, gift.optLong", bridge)
+        self.assertIn("WaysGramProfile.pinnedProfilePattern(currentAccount, user.id)", profile)
 
     def test_star_rating_uses_native_profile_badge_and_server_thresholds(self):
         profile = self.source("ui/ProfileActivity.java")

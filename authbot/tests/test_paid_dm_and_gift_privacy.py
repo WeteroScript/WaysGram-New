@@ -177,3 +177,28 @@ def test_gift_privacy_contacts_blocks_strangers(env) -> None:
             assert (await client.post("/api/telegram/gifts/g1/purchase", headers=headers(101), json={})).status_code == 201
 
     run(scenario())
+
+
+def test_gift_type_controls_round_trip_and_reject_unlimited_gifts(env) -> None:
+    path, app = env
+
+    async def scenario() -> None:
+        await bot_module.set_telegram_gift_values("g1", price=40, supply=10)
+        values = {"disallow_unlimited_stargifts": True, "disallow_stargifts_from_channels": True,
+                  "disallow_premium_gifts": True}
+        async with await client_for(app) as client:
+            saved = await client.put("/api/me/privacy/gifts", headers=headers(102),
+                                     json={"mode": "everyone", "gift_types": values, "sync_autosave": True})
+            assert saved.status_code == 200
+            current = (await client.get("/api/me/privacy/gifts?include_gift_types=true",
+                                        headers=headers(102))).json()
+            assert all(current["gift_types"][key] is expected for key, expected in values.items())
+            denied = await client.post("/api/telegram/gifts/g1/purchase", headers=headers(101),
+                                       json={"recipient_id": 102})
+            assert denied.status_code == 403 and denied.json()["detail"] == "GIFT_TYPE_FORBIDDEN"
+            invalid = await client.put("/api/me/privacy/gifts", headers=headers(102),
+                                       json={"mode": "contacts", "gift_types": {"disallow_unique_stargifts": 1}})
+            assert invalid.status_code == 400
+            assert (await client.get("/api/me/privacy/gifts", headers=headers(102))).json()["mode"] == "everyone"
+
+    run(scenario())

@@ -42,7 +42,7 @@ class ChatChangeEventChecks(unittest.TestCase):
         self.assertIn('chatCache.remove(cacheKey(account, tgId));', body,
                       'кэш другого аккаунта трогать нельзя')
         self.assertIn('final long tgId = channelScope ? channelTg(id) : id;', body)
-        self.assertIn('controller.putChat(updated, true);', body,
+        self.assertIn('controller.putChat(updated, false);', body,
                       'новые права должны попасть в Chat до обновления ChatFull')
         self.assertIn('loadFullChat(tgId, 0, true)', body)
         self.assertIn('dialogsNeedReload', body)
