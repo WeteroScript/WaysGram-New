@@ -42,6 +42,7 @@ import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.SvgHelper;
@@ -154,7 +155,7 @@ public class StarGiftPreviewSheet extends BottomSheetWithRecyclerListView {
         if (crafting) {
             for (int i = 0; i < this.models.size(); ++i) {
                 final TL_stars.starGiftAttributeModel model = this.models.get(i);
-                if (model.rarity instanceof TL_stars.TL_starGiftAttributeRarity) {
+                if (!model.crafted && model.rarity instanceof TL_stars.TL_starGiftAttributeRarity) {
                     simpleModels.add(model);
                     this.models.remove(i);
                     i--;
@@ -649,7 +650,11 @@ public class StarGiftPreviewSheet extends BottomSheetWithRecyclerListView {
             TLRPC.PhotoSize photoSize = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, dp(100));
             SvgHelper.SvgDrawable svgThumb = DocumentObject.getSvgThumb(document, Theme.key_windowBackgroundGray, 0.3f);
 
-            final String filter = sizeInDp + "_" + sizeInDp + (isBig ? "_nolimit_pcache" : "");
+            // Видео-арт (WebM с альфой, например модель WaysGram) не рисуется из покадрового
+            // кэша: файл синтетический, BitmapsCache для него пуст. Такой арт идёт без
+            // "pcache" — кадр берётся из файла и листается видеодекодером.
+            final boolean videoArtwork = MessageObject.isWebM(document);
+            final String filter = sizeInDp + "_" + sizeInDp + (isBig && !videoArtwork ? "_nolimit_pcache" : "");
             final int padding = (80 - sizeInDp) / 2;
 
             imageView.setLayoutParams(LayoutHelper.createFrame(sizeInDp, sizeInDp,

@@ -263,6 +263,21 @@ public final class WaysGramReactions {
         if (WaysGramReactionAssets.count() > 0) {
             ArrayList<TLRPC.TL_availableReaction> list = telegramCatalog();
             if (!list.isEmpty()) {
+                boolean hasHeart = false;
+                for (TLRPC.TL_availableReaction reaction : list) {
+                    if ("❤️".equals(reaction.reaction) && !reaction.inactive) {
+                        hasHeart = true;
+                        break;
+                    }
+                }
+                if (!hasHeart) {
+                    TLRPC.Document heart = WaysGramAnimatedEmoji.reaction("❤️");
+                    if (heart == null) heart = WaysGramReactionTextures.get("❤️");
+                    if (heart != null) {
+                        list.add(available(heart, "❤️", "Heart", false, list.size()));
+                        list.add(available(heart, "❤", "Heart", true, list.size()));
+                    }
+                }
                 cached = list;
                 return list;
             }
@@ -301,8 +316,8 @@ public final class WaysGramReactions {
             }
             list.add(reaction);
             // Сервер может вернуть эмодзи с U+FE0F: карта ищется по точной строке.
-            String alias = normalize(WaysGramReactionAssets.EMOJI[i]);
-            if (!alias.equals(WaysGramReactionAssets.EMOJI[i])) {
+            String alias = normalize(reaction.reaction);
+            if (!alias.equals(reaction.reaction)) {
                 TLRPC.TL_availableReaction copy = telegramReaction(i, list.size());
                 if (copy != null) {
                     copy.reaction = alias;
@@ -321,7 +336,7 @@ public final class WaysGramReactions {
             return null;
         }
         TLRPC.TL_availableReaction reaction = new TLRPC.TL_availableReaction();
-        reaction.reaction = WaysGramReactionAssets.EMOJI[index];
+        reaction.reaction = canonical(WaysGramReactionAssets.EMOJI[index]);
         reaction.title = WaysGramReactionAssets.TITLE[index];
         reaction.static_icon = icon;
         reaction.appear_animation = appear;

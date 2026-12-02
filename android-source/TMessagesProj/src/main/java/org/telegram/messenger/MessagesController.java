@@ -7094,6 +7094,11 @@ public class MessagesController extends BaseController implements NotificationCe
                     } else {
                         oldChat.flags |= 32768;
                     }
+                    boolean authorityChanged = oldChat.creator != chat.creator
+                            || oldChat.left != chat.left
+                            || !Objects.equals(oldChat.admin_rights, chat.admin_rights);
+                    oldChat.creator = chat.creator;
+                    oldChat.left = chat.left;
                     oldChat.admin_rights = chat.admin_rights;
                     if (oldChat.admin_rights == null) {
                         oldChat.flags &= ~16384;
@@ -7103,7 +7108,7 @@ public class MessagesController extends BaseController implements NotificationCe
                     if (chat.stories_hidden_min) {
                         chat.stories_hidden = oldChat.stories_hidden;
                     }
-                    if (oldFlags != newFlags || oldFlags2 != newFlags2) {
+                    if (oldFlags != newFlags || oldFlags2 != newFlags2 || authorityChanged) {
                         AndroidUtilities.runOnUIThread(() -> getNotificationCenter().postNotificationName(NotificationCenter.channelRightsUpdated, chat));
                     }
                 }
@@ -15928,7 +15933,7 @@ public class MessagesController extends BaseController implements NotificationCe
         }
         TLObject request;
         TLRPC.Chat ownerChat = getChat(chatId);
-        boolean self = peer instanceof TLRPC.TL_inputPeerUser && UserObject.isUserSelf(getMessagesController().getUser(peer.user_id));
+        boolean self = peer instanceof TLRPC.TL_inputPeerSelf || peer instanceof TLRPC.TL_inputPeerUser && peer.user_id == getUserConfig().getClientUserId();
         boolean isChannel = ChatObject.isChannel(ownerChat);
         if (isChannel) {
             if (self) {
@@ -15976,15 +15981,19 @@ public class MessagesController extends BaseController implements NotificationCe
             req.revoke_history = true;
             request = req;
         }
-        if (self) {
+        boolean confirmLeave = self && org.telegram.tgnet.WaysGramTransport.ENABLED;
+        if (self && !confirmLeave) {
             deleteDialog(-chatId, 0, revoke);
         }
         getConnectionsManager().sendRequest(request, (response, error) -> {
             if (error != null) {
+                if (confirmLeave) AndroidUtilities.runOnUIThread(() ->
+                        BulletinFactory.showError(error.text));
                 return;
             }
             TLRPC.Updates updates = (TLRPC.Updates) response;
             processUpdates(updates, false);
+            if (confirmLeave) AndroidUtilities.runOnUIThread(() -> deleteDialog(-chatId, 0, revoke));
             if (isChannel && !self) {
                 AndroidUtilities.runOnUIThread(() -> loadFullChat(chatId, 0, true), 1000);
             }
@@ -16003,6 +16012,10 @@ public class MessagesController extends BaseController implements NotificationCe
             inputPeer = getInputPeer(user);
         } else {
             inputPeer = getInputPeer(chat);
+        }
+        if (org.telegram.tgnet.WaysGramTransport.ENABLED && UserObject.isUserSelf(user)) {
+            deleteParticipantFromChat(chatId, inputPeer, forceDelete, revoke);
+            return;
         }
         TLObject request;
         TLRPC.Chat ownerChat = getChat(chatId);

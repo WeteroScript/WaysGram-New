@@ -201,7 +201,7 @@ public class WaysGramMedia {
         File file = ensure(account, mediaId);
         long id = register(mediaId);
         int now = (int) (System.currentTimeMillis() / 1000);
-        if (!forceDocument && !"document".equals(kind) && mime != null && mime.startsWith("image/")) {
+        if (!forceDocument && !"document".equals(kind) && !"sticker".equals(kind) && mime != null && mime.startsWith("image/")) {
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(file.getPath(), options);
@@ -288,7 +288,25 @@ public class WaysGramMedia {
             }
         }
         TLRPC.Photo videoCoverPhoto = null;
-        if ((kind.equals("voice") || kind.equals("audio")) && mime != null && mime.startsWith("audio/")) {
+        if ("sticker".equals(kind)) {
+            TLRPC.TL_inputStickerSetShortName set = new TLRPC.TL_inputStickerSetShortName();
+            set.short_name = info.optString("sticker_set");
+            TLRPC.TL_documentAttributeSticker sticker = new TLRPC.TL_documentAttributeSticker();
+            sticker.stickerset = set;
+            sticker.alt = info.optString("emoji");
+            doc.attributes.add(sticker);
+            TLRPC.TL_documentAttributeImageSize size = new TLRPC.TL_documentAttributeImageSize();
+            size.w = width;
+            size.h = height;
+            doc.attributes.add(size);
+            if ("video/webm".equals(mime)) {
+                TLRPC.TL_documentAttributeVideo video = new TLRPC.TL_documentAttributeVideo();
+                video.w = width;
+                video.h = height;
+                video.nosound = true;
+                doc.attributes.add(video);
+            }
+        } else if ((kind.equals("voice") || kind.equals("audio")) && mime != null && mime.startsWith("audio/")) {
             TLRPC.TL_documentAttributeAudio audio = new TLRPC.TL_documentAttributeAudio();
             audio.voice = kind.equals("voice");
             audio.duration = Math.max(0, duration);
@@ -665,7 +683,7 @@ if (!TextUtils.isEmpty(coverMediaId) && kind.equals("video")) {
         requireSupportedVideoCover(media);
         boolean photo = media instanceof TLRPC.TL_inputMediaUploadedPhoto;
         boolean document = media instanceof TLRPC.TL_inputMediaUploadedDocument;
-        if (!photo && !document) return null;
+        if (!photo && !document) return WaysGramStickerPacks.prepareSend(account, media);
         if (media.file == null) throw new WaysGramApi.ApiException(400, "FILE_PARTS_INVALID");
         boolean original = document && media.force_file;
         String coverMediaId = media.video_cover == null ? "" : mediaIdFor(media.video_cover.id);

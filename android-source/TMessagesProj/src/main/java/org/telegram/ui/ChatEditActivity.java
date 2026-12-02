@@ -388,7 +388,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 }
             }
             if (org.telegram.tgnet.WaysGramTransport.ENABLED
-                    && !currentChat.creator && !ChatObject.hasAdminRights(currentChat)) {
+                    && !ChatObject.canChangeChatInfo(currentChat)) {
                 return false;
             }
         } else {
@@ -1297,9 +1297,8 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                 }
             });
 
-            // WaysGram пока не поддерживает приветственные сообщения (ephemeral API),
-            // поэтому не показываем пункт, который ведёт в пустой экран.
-            if (ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_MANAGE_WELCOME)) {
+            if (!org.telegram.tgnet.WaysGramTransport.ENABLED
+                    && ChatObject.canUserDoAdminAction(currentChat, ChatObject.ACTION_MANAGE_WELCOME)) {
                 welcomeMessagesCell = new TextCell(context);
                 welcomeMessagesCell.setBackground(Theme.getSelectorDrawable(false));
                 welcomeMessagesCell.setOnClickListener(v -> {
@@ -1911,6 +1910,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
         } else if (id == NotificationCenter.channelRightsUpdated) {
             TLRPC.Chat chat = (TLRPC.Chat) args[0];
             if (chat != null && chat.id == chatId && (
+                org.telegram.tgnet.WaysGramTransport.ENABLED && (chat.left || !chat.creator && !ChatObject.hasAdminRights(chat)) ||
                 chatAdminRights != null && !chatAdminRights.equals(chat.admin_rights) ||
                 chatBannedRights != null && !chatBannedRights.equals(chat.banned_rights) ||
                 chatDefaultBannedRights != null && !chatDefaultBannedRights.equals(chat.default_banned_rights)
@@ -2490,7 +2490,8 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                         blockCell.setTextAndValueAndIcon(getString(R.string.ChannelBlacklist), String.format("%d", Math.max(info.banned_count, info.kicked_count)), R.drawable.msg_user_remove, logCell != null && logCell.getVisibility() == View.VISIBLE);
                     } else {
                         int count = 0;
-                        int totalCount = forum ? 16 : 15;
+                        boolean countChangeInfo = !org.telegram.tgnet.WaysGramTransport.ENABLED;
+                        int totalCount = (forum ? 16 : 15) - (countChangeInfo ? 0 : 1);
                         if (currentChat.default_banned_rights != null) {
                             if (!currentChat.default_banned_rights.send_plain) {
                                 count++;
@@ -2508,7 +2509,7 @@ public class ChatEditActivity extends BaseFragment implements ImageUpdater.Image
                             if (forum && !currentChat.default_banned_rights.manage_topics) {
                                 count++;
                             }
-                            if (!currentChat.default_banned_rights.change_info) {
+                            if (countChangeInfo && !currentChat.default_banned_rights.change_info) {
                                 count++;
                             }
                         } else {

@@ -15,6 +15,7 @@ import static org.telegram.messenger.LocaleController.getString;
 import static org.telegram.ui.bots.AffiliateProgramFragment.percents;
 
 import android.content.Context;
+import android.text.TextUtils;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.PorterDuff;
@@ -767,7 +768,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 updateDoneButton();
                 ((TextCheckCell) view).setChecked(selectedGiftIconValue);
             } else if (position == giftTypeLimitedRow) {
-                if (selectedGiftLimitedValue && !getUserConfig().isPremium()) {
+                if (selectedGiftLimitedValue && !canEditGiftTypes()) {
                     AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
                     showPremiumBulletin();
                     return;
@@ -776,7 +777,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 selectedGiftLimitedValue = !selectedGiftLimitedValue;
                 updateDoneButton();
                 ((TextCheckCell) view).setChecked(selectedGiftLimitedValue);
-                if (selectedGiftLimitedValue && !getUserConfig().isPremium()) {
+                if (selectedGiftLimitedValue && !canEditGiftTypes()) {
                     ((TextCheckCell) view).setCheckBoxIcon(R.drawable.permission_locked);
                 }
                 if (wereDisabled != areAllStarGiftsDisabled()) {
@@ -784,7 +785,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     AndroidUtilities.updateVisibleRows(listView);
                 }
             } else if (position == giftTypeUnlimitedRow) {
-                if (selectedGiftUnlimitedValue && !getUserConfig().isPremium()) {
+                if (selectedGiftUnlimitedValue && !canEditGiftTypes()) {
                     AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
                     showPremiumBulletin();
                     return;
@@ -793,7 +794,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 selectedGiftUnlimitedValue = !selectedGiftUnlimitedValue;
                 updateDoneButton();
                 ((TextCheckCell) view).setChecked(selectedGiftUnlimitedValue);
-                if (selectedGiftUnlimitedValue && !getUserConfig().isPremium()) {
+                if (selectedGiftUnlimitedValue && !canEditGiftTypes()) {
                     ((TextCheckCell) view).setCheckBoxIcon(R.drawable.permission_locked);
                 }
                 if (wereDisabled != areAllStarGiftsDisabled()) {
@@ -801,7 +802,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     AndroidUtilities.updateVisibleRows(listView);
                 }
             } else if (position == giftTypeUniqueRow) {
-                if (selectedGiftUniqueValue && !getUserConfig().isPremium()) {
+                if (selectedGiftUniqueValue && !canEditGiftTypes()) {
                     AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
                     showPremiumBulletin();
                     return;
@@ -810,7 +811,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 selectedGiftUniqueValue = !selectedGiftUniqueValue;
                 updateDoneButton();
                 ((TextCheckCell) view).setChecked(selectedGiftUniqueValue);
-                if (selectedGiftUniqueValue && !getUserConfig().isPremium()) {
+                if (selectedGiftUniqueValue && !canEditGiftTypes()) {
                     ((TextCheckCell) view).setCheckBoxIcon(R.drawable.permission_locked);
                 }
                 if (wereDisabled != areAllStarGiftsDisabled()) {
@@ -818,7 +819,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     AndroidUtilities.updateVisibleRows(listView);
                 }
             } else if (position == giftTypeChannelsRow) {
-                if (selectedGiftChannelsValue && !getUserConfig().isPremium()) {
+                if (selectedGiftChannelsValue && !canEditGiftTypes()) {
                     AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
                     showPremiumBulletin();
                     return;
@@ -827,7 +828,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 selectedGiftChannelsValue = !selectedGiftChannelsValue;
                 updateDoneButton();
                 ((TextCheckCell) view).setChecked(selectedGiftChannelsValue);
-                if (selectedGiftChannelsValue && !getUserConfig().isPremium()) {
+                if (selectedGiftChannelsValue && !canEditGiftTypes()) {
                     ((TextCheckCell) view).setCheckBoxIcon(R.drawable.permission_locked);
                 }
                 if (wereDisabled != areAllStarGiftsDisabled()) {
@@ -835,7 +836,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                     AndroidUtilities.updateVisibleRows(listView);
                 }
             } else if (position == giftTypePremiumRow) {
-                if (selectedGiftPremiumValue && !getUserConfig().isPremium()) {
+                if (selectedGiftPremiumValue && !canEditGiftTypes()) {
                     AndroidUtilities.shakeViewSpring(view, shakeDp = -shakeDp);
                     showPremiumBulletin();
                     return;
@@ -844,7 +845,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 selectedGiftPremiumValue = !selectedGiftPremiumValue;
                 updateDoneButton();
                 ((TextCheckCell) view).setChecked(selectedGiftPremiumValue);
-                if (selectedGiftPremiumValue && !getUserConfig().isPremium()) {
+                if (selectedGiftPremiumValue && !canEditGiftTypes()) {
                     ((TextCheckCell) view).setCheckBoxIcon(R.drawable.permission_locked);
                 }
                 if (wereDisabled != areAllStarGiftsDisabled()) {
@@ -953,6 +954,15 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             }
             body.put("allow", allow);
             body.put("deny", deny);
+            body.put("sync_autosave", true);
+            JSONObject types = new JSONObject();
+            if (selectedGiftIconValue != currentGiftIconValue) types.put("display_gifts_button", selectedGiftIconValue);
+            if (selectedGiftUnlimitedValue != currentGiftUnlimitedValue) types.put("disallow_unlimited_stargifts", !selectedGiftUnlimitedValue);
+            if (selectedGiftLimitedValue != currentGiftLimitedValue) types.put("disallow_limited_stargifts", !selectedGiftLimitedValue);
+            if (selectedGiftUniqueValue != currentGiftUniqueValue) types.put("disallow_unique_stargifts", !selectedGiftUniqueValue);
+            if (selectedGiftChannelsValue != currentGiftChannelsValue) types.put("disallow_stargifts_from_channels", !selectedGiftChannelsValue);
+            if (selectedGiftPremiumValue != currentGiftPremiumValue) types.put("disallow_premium_gifts", !selectedGiftPremiumValue);
+            body.put("gift_types", types);
         } catch (Exception e) {
             showErrorAlert();
             return;
@@ -965,16 +975,9 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             } catch (Exception e) {
                 FileLog.e(e);
             }
-            if (saved) {
-                try {
-                    // Экран «Подарки» отвечает и за показ подарков на профиле: держим обе настройки в одном выборе.
-                    WaysGramApi.request("PUT", "/api/me/privacy/gift-autosave", body, token, 20000);
-                } catch (Exception e) {
-                    FileLog.e(e);
-                }
-            }
             final boolean success = saved;
             AndroidUtilities.runOnUIThread(() -> {
+                if (!TextUtils.equals(token, WaysGramApi.getToken(currentAccount))) return;
                 if (success) WaysGramGiftPrivacy.setMode(currentAccount, mode);
                 if (!success) {
                     if (getParentActivity() != null) showErrorAlert();
@@ -996,10 +999,12 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         if (android.text.TextUtils.isEmpty(token)) return;
         WaysGramApi.NETWORK.execute(() -> {
             int mode = -1;
+            JSONObject types = null;
             ArrayList<Long> allow = new ArrayList<>();
             ArrayList<Long> deny = new ArrayList<>();
             try {
-                JSONObject data = WaysGramApi.request("GET", WAYSGRAM_GIFTS_PRIVACY_PATH, null, token, 20000);
+                JSONObject data = WaysGramApi.request("GET", WAYSGRAM_GIFTS_PRIVACY_PATH + "?include_gift_types=true", null, token, 20000);
+                types = data.optJSONObject("gift_types");
                 String value = data.optString("mode", "");
                 if ("everyone".equals(value)) mode = TYPE_EVERYBODY;
                 else if ("contacts".equals(value)) mode = TYPE_CONTACTS;
@@ -1018,8 +1023,18 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                 FileLog.e(e);
             }
             final int loadedMode = mode;
+            final JSONObject loadedTypes = types;
             AndroidUtilities.runOnUIThread(() -> {
-                if (isFinished || getParentActivity() == null || loadedMode < 0 || hasChanges()) return;
+                if (isFinished || getParentActivity() == null || loadedMode < 0 || hasChanges()
+                        || !TextUtils.equals(token, WaysGramApi.getToken(currentAccount))) return;
+                if (loadedTypes != null) {
+                    selectedGiftIconValue = currentGiftIconValue = loadedTypes.optBoolean("display_gifts_button", true);
+                    selectedGiftUnlimitedValue = currentGiftUnlimitedValue = !loadedTypes.optBoolean("disallow_unlimited_stargifts");
+                    selectedGiftLimitedValue = currentGiftLimitedValue = !loadedTypes.optBoolean("disallow_limited_stargifts");
+                    selectedGiftUniqueValue = currentGiftUniqueValue = !loadedTypes.optBoolean("disallow_unique_stargifts");
+                    selectedGiftChannelsValue = currentGiftChannelsValue = !loadedTypes.optBoolean("disallow_stargifts_from_channels");
+                    selectedGiftPremiumValue = currentGiftPremiumValue = !loadedTypes.optBoolean("disallow_premium_gifts");
+                }
                 WaysGramGiftPrivacy.setMode(currentAccount, loadedMode == TYPE_NOBODY ? "nobody"
                         : loadedMode == TYPE_CONTACTS ? "contacts" : "everyone");
                 initialRulesType = currentType = loadedMode;
@@ -1282,7 +1297,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             }));
         }
 
-        if (rulesType == PRIVACY_RULES_TYPE_GIFTS && (selectedGiftIconValue != currentGiftIconValue || selectedGiftLimitedValue != currentGiftLimitedValue || selectedGiftUnlimitedValue != currentGiftUnlimitedValue || selectedGiftUniqueValue != currentGiftUniqueValue || selectedGiftPremiumValue != currentGiftPremiumValue)) {
+        if (rulesType == PRIVACY_RULES_TYPE_GIFTS && (selectedGiftIconValue != currentGiftIconValue || selectedGiftLimitedValue != currentGiftLimitedValue || selectedGiftUnlimitedValue != currentGiftUnlimitedValue || selectedGiftUniqueValue != currentGiftUniqueValue || selectedGiftChannelsValue != currentGiftChannelsValue || selectedGiftPremiumValue != currentGiftPremiumValue)) {
             pendingRequests.incrementAndGet();
             final TL_account.setGlobalPrivacySettings req2 = new TL_account.setGlobalPrivacySettings();
             req2.settings = new TLRPC.TL_globalPrivacySettings();
@@ -1294,12 +1309,13 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             req2.settings.noncontact_peers_paid_stars = settings.noncontact_peers_paid_stars;
             req2.settings.hide_read_marks = settings.hide_read_marks;
             req2.settings.display_gifts_button = selectedGiftIconValue;
-            if (getUserConfig().isPremium()) {
+            if (canEditGiftTypes()) {
                 req2.settings.flags |= 64;
                 req2.settings.disallowed_stargifts = new TLRPC.DisallowedGiftsSettings();
                 req2.settings.disallowed_stargifts.disallow_unlimited_stargifts = !selectedGiftUnlimitedValue;
                 req2.settings.disallowed_stargifts.disallow_limited_stargifts = !selectedGiftLimitedValue;
                 req2.settings.disallowed_stargifts.disallow_unique_stargifts = !selectedGiftUniqueValue;
+                req2.settings.disallowed_stargifts.disallow_stargifts_from_channels = !selectedGiftChannelsValue;
                 req2.settings.disallowed_stargifts.disallow_premium_gifts = !selectedGiftPremiumValue;
             }
             getConnectionsManager().sendRequest(req2, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -1355,6 +1371,12 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             initialPlus.clear();
             initialMinus.clear();
             initialRulesType = currentType = TYPE_EVERYBODY;
+            currentGiftIconValue = selectedGiftIconValue = true;
+            currentGiftUnlimitedValue = selectedGiftUnlimitedValue = true;
+            currentGiftLimitedValue = selectedGiftLimitedValue = true;
+            currentGiftUniqueValue = selectedGiftUniqueValue = true;
+            currentGiftChannelsValue = selectedGiftChannelsValue = true;
+            currentGiftPremiumValue = selectedGiftPremiumValue = true;
             loadWaysGramGiftsSettings();
             return;
         }
@@ -1524,6 +1546,10 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         AndroidUtilities.updateVisibleRows(listView);
     }
 
+    private boolean canEditGiftTypes() {
+        return org.telegram.tgnet.WaysGramTransport.ENABLED || getUserConfig().isPremium();
+    }
+
     private boolean hasChanges() {
         if (rulesType == PRIVACY_RULES_TYPE_LASTSEEN && (currentType != TYPE_EVERYBODY || currentMinus != null && !currentMinus.isEmpty()) && currentReadValue != selectedReadValue) {
             return true;
@@ -1612,7 +1638,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
         giftTypesInfoRow = -1;
 
         rowCount = 0;
-        if (rulesType == PRIVACY_RULES_TYPE_GIFTS && android.text.TextUtils.isEmpty(WaysGramApi.getToken(currentAccount))) {
+        if (rulesType == PRIVACY_RULES_TYPE_GIFTS) {
             showGiftIconRow = rowCount++;
             showGiftIconInfoRow = rowCount++;
         }
@@ -1705,7 +1731,7 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
             }
         }
 
-        if (rulesType == PRIVACY_RULES_TYPE_GIFTS && android.text.TextUtils.isEmpty(WaysGramApi.getToken(currentAccount))) {
+        if (rulesType == PRIVACY_RULES_TYPE_GIFTS) {
             giftTypesHeaderRow = rowCount++;
             giftTypeLimitedRow = rowCount++;
             giftTypeUnlimitedRow = rowCount++;
@@ -2333,19 +2359,19 @@ public class PrivacyControlActivity extends BaseFragment implements Notification
                         checkCell.setTextAndCheck(getString(R.string.PrivacyGiftsShowIcon), selectedGiftIconValue, false);
                     } else if (position == giftTypeUnlimitedRow) {
                         checkCell.setTextAndCheck(getString(R.string.PrivacyGiftsTypeUnlimited), selectedGiftUnlimitedValue, true);
-                        checkCell.setCheckBoxIcon(!getUserConfig().isPremium() && selectedGiftUnlimitedValue ? R.drawable.permission_locked : 0);
+                        checkCell.setCheckBoxIcon(!canEditGiftTypes() && selectedGiftUnlimitedValue ? R.drawable.permission_locked : 0);
                     } else if (position == giftTypeLimitedRow) {
                         checkCell.setTextAndCheck(getString(R.string.PrivacyGiftsTypeLimited), selectedGiftLimitedValue, true);
-                        checkCell.setCheckBoxIcon(!getUserConfig().isPremium() && selectedGiftLimitedValue ? R.drawable.permission_locked : 0);
+                        checkCell.setCheckBoxIcon(!canEditGiftTypes() && selectedGiftLimitedValue ? R.drawable.permission_locked : 0);
                     } else if (position == giftTypeUniqueRow) {
                         checkCell.setTextAndCheck(getString(R.string.PrivacyGiftsTypeUnique), selectedGiftUniqueValue, true);
-                        checkCell.setCheckBoxIcon(!getUserConfig().isPremium() && selectedGiftUniqueValue ? R.drawable.permission_locked : 0);
+                        checkCell.setCheckBoxIcon(!canEditGiftTypes() && selectedGiftUniqueValue ? R.drawable.permission_locked : 0);
                     } else if (position == giftTypeChannelsRow) {
                         checkCell.setTextAndCheck(getString(R.string.PrivacyGiftsTypeFromChannels), selectedGiftChannelsValue, true);
-                        checkCell.setCheckBoxIcon(!getUserConfig().isPremium() && selectedGiftChannelsValue ? R.drawable.permission_locked : 0);
+                        checkCell.setCheckBoxIcon(!canEditGiftTypes() && selectedGiftChannelsValue ? R.drawable.permission_locked : 0);
                     } else if (position == giftTypePremiumRow) {
                         checkCell.setTextAndCheck(getString(R.string.PrivacyGiftsTypePremium), selectedGiftPremiumValue, false);
-                        checkCell.setCheckBoxIcon(!getUserConfig().isPremium() && selectedGiftPremiumValue ? R.drawable.permission_locked : 0);
+                        checkCell.setCheckBoxIcon(!canEditGiftTypes() && selectedGiftPremiumValue ? R.drawable.permission_locked : 0);
                     }
                     break;
                 case 9:

@@ -680,7 +680,19 @@ public class WaysGramTransport {
             return WaysGramGifts.sendForm(account, (TL_stars.TL_payments_sendStarsForm) request);
         } else if (request instanceof TL_stars.getSavedStarGifts) {
             return WaysGramGifts.savedGifts(account, (TL_stars.getSavedStarGifts) request, selfId);
+        } else if (request instanceof TLRPC.TL_messages_getStickerSet) {
+            return WaysGramStickerPacks.load(account, ((TLRPC.TL_messages_getStickerSet) request).stickerset);
+        } else if (request instanceof TLRPC.TL_messages_installStickerSet) {
+            TLRPC.TL_messages_installStickerSet install = (TLRPC.TL_messages_installStickerSet) request;
+            WaysGramStickerPacks.install(account, install.stickerset, !install.archived);
+            return new TLRPC.TL_messages_stickerSetInstallResultSuccess();
+        } else if (request instanceof TLRPC.TL_messages_uninstallStickerSet) {
+            return WaysGramStickerPacks.install(account, ((TLRPC.TL_messages_uninstallStickerSet) request).stickerset, false);
+        } else if (request instanceof TLRPC.TL_messages_getAllStickers || request instanceof TLRPC.TL_messages_getEmojiStickers) {
+            return WaysGramStickerPacks.installed(account, request instanceof TLRPC.TL_messages_getEmojiStickers);
         } else if (request instanceof TLRPC.TL_upload_getFile) {
+            TLObject packFile = WaysGramStickerPacks.getFile(account, (TLRPC.TL_upload_getFile) request);
+            if (packFile != null) return packFile;
             TLObject localEmoji = WaysGramAnimatedEmoji.getFile((TLRPC.TL_upload_getFile) request);
             if (localEmoji != null) return localEmoji;
             TLObject reactionTexture = WaysGramReactionTextures.getFile((TLRPC.TL_upload_getFile) request);
@@ -754,12 +766,21 @@ public class WaysGramTransport {
             TLRPC.TL_channels_inviteToChannel invite = (TLRPC.TL_channels_inviteToChannel) request;
             return WaysGramChats.inviteChannelUsers(account, invite.channel.channel_id, invite.users, selfId);
         } else if (request instanceof TLRPC.TL_channels_deleteChannel) {
-            long id = WaysGramChats.channelServer(((TLRPC.TL_channels_deleteChannel) request).channel.channel_id);
+            long chatId = ((TLRPC.TL_channels_deleteChannel) request).channel.channel_id;
+            if (WaysGramChats.isGroupChannel(chatId)) {
+                WaysGramApi.delete(account, "/api/groups/" + chatId);
+                return new TLRPC.TL_updates();
+            }
+            long id = WaysGramChats.channelServer(chatId);
             WaysGramApi.delete(account, "/api/channels/" + id);
             WaysGramChats.setJoined(account, id, false);
             return new TLRPC.TL_updates();
         } else if (request instanceof TLRPC.TL_channels_leaveChannel) {
-            return WaysGramChats.joinOrLeave(account, ((TLRPC.TL_channels_leaveChannel) request).channel.channel_id, false, selfId);
+            long chatId = ((TLRPC.TL_channels_leaveChannel) request).channel.channel_id;
+            if (WaysGramChats.isGroupChannel(chatId)) {
+                return WaysGramChats.removeUser(account, chatId, selfId, selfId);
+            }
+            return WaysGramChats.joinOrLeave(account, chatId, false, selfId);
         }
 
         // ---- avatars and the profile card ----

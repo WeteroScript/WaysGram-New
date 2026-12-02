@@ -12020,4 +12020,25 @@
     <string name="WgCustomLayerEmpty">Tap to upload an image</string>
     <string name="WgCustomLayerSet">Image selected</string>
     <string name="WgCustomEmpty">No saved configurations yet. Upload an image and save it as a configuration.</string>
+    <string name="WaysGramMiniGames">Mini-games</string>
+    <string name="WaysGramTicTacToe">Tic-tac-toe</string>
+    <string name="WaysGramGameWaiting">Waiting for your opponent to accept.</string>
+    <string name="WaysGramGameInvite">Your opponent invited you to play.</string>
+    <string name="WaysGramGameStakes">Inviter: %1$s\nOpponent: %2$s\nThe winner takes both gifts. In a draw, each player keeps their gift.</string>
+    <string name="WaysGramGameNoWager">Play without NFT</string>
+    <string name="WaysGramGameWithWager">Choose NFT wagers</string>
+    <string name="WaysGramGameNoEligibleGifts">There are no eligible collectible gifts.</string>
+    <string name="WaysGramGameChooseMine">Choose your NFT</string>
+    <string name="WaysGramGameChooseOpponent">Choose your opponent’s NFT</string>
+    <string name="WaysGramGameYourTurn">Your turn</string>
+    <string name="WaysGramGameTheirTurn">Your opponent’s turn</string>
+    <string name="WaysGramGameDraw">Draw. Each player keeps their gift.</string>
+    <string name="WaysGramGameWon">You won!</string>
+    <string name="WaysGramGameLost">Your opponent won.</string>
+    <string name="WaysGramGameInvitationEnded">The invitation ended.</string>
+    <string name="WaysGramGameCell">Cell %1$d %2$s</string>
+    <string name="WaysGramGameUnavailable">The mini-game is temporarily unavailable.</string>
+    <string name="WgCraftConsumeWarning">Crafting consumes the selected gifts even if it fails. On success, the new gift keeps the first gift’s number.</string>
+    <string name="WgCraftCheckResult">Could not confirm the result. Check this attempt again.</string>
+    <string name="WgCraftUnavailable">Crafting is unavailable.</string>
 </resources>

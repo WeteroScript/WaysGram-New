@@ -168,6 +168,17 @@ public class WaysGramProfile {
     // UI-thread cache: use the document that was actually resolved, including legacy traits without IDs.
     private static final java.util.LinkedHashMap<String, TLRPC.Document> readyWornPatterns = new java.util.LinkedHashMap<>();
 
+    private static final java.util.concurrent.ConcurrentHashMap<String, TLRPC.TL_emojiStatusCollectible>
+            pinnedProfilePatterns = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String profilePatternKey(int account, long userId) {
+        return account + ":" + org.telegram.messenger.UserConfig.getInstance(account).getClientUserId() + ":" + userId;
+    }
+
+    public static TLRPC.TL_emojiStatusCollectible pinnedProfilePattern(int account, long userId) {
+        return pinnedProfilePatterns.get(profilePatternKey(account, userId));
+    }
+
     public static TLRPC.Document wornPatternDocument(int account, long giftId) {
         return readyWornPatterns.get(account + ":" + giftId);
     }
@@ -283,6 +294,7 @@ public class WaysGramProfile {
         }
         TLRPC.TL_userFull full = new TLRPC.TL_userFull();
         full.id = user.id;
+        full.display_gifts_button = json.optBoolean("display_gifts_button", false);
         if (json.has("dm_auto_delete_seconds")) {
             full.ttl_period = json.optInt("dm_auto_delete_seconds");
             full.flags |= 16384;
@@ -335,6 +347,15 @@ public class WaysGramProfile {
         }
         out.full_user = full;
         prepareWornArtwork(account, json.optJSONObject("worn_gift"));
+        String profileKey = profilePatternKey(account, userId);
+        JSONObject pinned = json.optJSONObject("profile_gift_pattern");
+        TLRPC.EmojiStatus pinnedStatus = WaysGramMapper.wornGiftStatus(pinned);
+        if (pinnedStatus instanceof TLRPC.TL_emojiStatusCollectible) {
+            pinnedProfilePatterns.put(profileKey, (TLRPC.TL_emojiStatusCollectible) pinnedStatus);
+            prepareWornArtwork(account, pinned);
+        } else {
+            pinnedProfilePatterns.remove(profileKey);
+        }
         out.users.add(user);
         return out;
     }
@@ -405,6 +426,13 @@ public class WaysGramProfile {
         settings.hide_read_marks = data.optBoolean("hide_read_marks");
         settings.new_noncontact_peers_require_premium = data.optBoolean("new_noncontact_peers_require_premium");
         settings.display_gifts_button = data.optBoolean("display_gifts_button", true);
+        settings.disallowed_stargifts = new TLRPC.DisallowedGiftsSettings();
+        settings.flags |= TLObject.FLAG_6;
+        settings.disallowed_stargifts.disallow_unlimited_stargifts = data.optBoolean("disallow_unlimited_stargifts");
+        settings.disallowed_stargifts.disallow_limited_stargifts = data.optBoolean("disallow_limited_stargifts");
+        settings.disallowed_stargifts.disallow_unique_stargifts = data.optBoolean("disallow_unique_stargifts");
+        settings.disallowed_stargifts.disallow_stargifts_from_channels = data.optBoolean("disallow_stargifts_from_channels");
+        settings.disallowed_stargifts.disallow_premium_gifts = data.optBoolean("disallow_premium_gifts");
         long paid = data.optLong("noncontact_peers_paid_stars", 0);
         if (paid > 0) {
             settings.noncontact_peers_paid_stars = paid;
@@ -427,6 +455,13 @@ public class WaysGramProfile {
                     .put("new_noncontact_peers_require_premium", rules.new_noncontact_peers_require_premium)
                     .put("display_gifts_button", rules.display_gifts_button)
                     .put("noncontact_peers_paid_stars", (rules.flags & TLObject.FLAG_5) != 0 ? rules.noncontact_peers_paid_stars : 0);
+            if (rules.disallowed_stargifts != null) {
+                body.put("disallow_unlimited_stargifts", rules.disallowed_stargifts.disallow_unlimited_stargifts);
+                body.put("disallow_limited_stargifts", rules.disallowed_stargifts.disallow_limited_stargifts);
+                body.put("disallow_unique_stargifts", rules.disallowed_stargifts.disallow_unique_stargifts);
+                body.put("disallow_stargifts_from_channels", rules.disallowed_stargifts.disallow_stargifts_from_channels);
+                body.put("disallow_premium_gifts", rules.disallowed_stargifts.disallow_premium_gifts);
+            }
         } catch (org.json.JSONException e) {
             throw new WaysGramApi.ApiException(400, "PRIVACY_RULE_INVALID");
         }

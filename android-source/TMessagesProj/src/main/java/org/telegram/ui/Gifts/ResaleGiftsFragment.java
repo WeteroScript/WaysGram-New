@@ -1615,6 +1615,15 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
                 list.forCrafting(gift_id);
                 resaleList = new ResaleGiftsList(currentAccount, gift_id, this::update).forCraft();
             }
+            public State(int currentAccount, long giftId, ArrayList<TL_stars.SavedStarGift> owned) {
+                this(currentAccount, giftId);
+                list.gifts.addAll(owned);
+                list.endReached = true;
+                ownedOnly = true;
+            }
+
+            private boolean ownedOnly;
+
             private void update(boolean first) {
                 if (currentListener != null) {
                     currentListener.run();
@@ -1628,8 +1637,10 @@ public class ResaleGiftsFragment extends BaseFragment implements FactorAnimator.
             public void attach() {
                 if (attached) return;
                 NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.starUserGiftsLoaded);
-                list.load();
-                resaleList.load();
+                if (!ownedOnly) {
+                    list.load();
+                    resaleList.load();
+                }
                 attached = true;
             }
             public void detach() {

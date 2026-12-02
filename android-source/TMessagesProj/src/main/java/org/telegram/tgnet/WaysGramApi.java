@@ -67,11 +67,15 @@ public class WaysGramApi {
     public static void saveToken(int account, String token, long expiresAt) {
         boolean changed = !TextUtils.equals(getToken(account), token);
         prefs().edit().putString("token_" + account, token).putLong("expires_" + account, expiresAt).apply();
-        if (changed) org.telegram.messenger.waysgram.WaysGramPeerBadges.clearAccount(account);
+        if (changed) {
+            WaysGramChats.clearAccount(account);
+            org.telegram.messenger.waysgram.WaysGramPeerBadges.clearAccount(account);
+        }
     }
 
     public static void clearToken(int account) {
         prefs().edit().remove("token_" + account).remove("expires_" + account).apply();
+        WaysGramChats.clearAccount(account);
         org.telegram.messenger.waysgram.WaysGramPeerBadges.clearAccount(account);
     }
 

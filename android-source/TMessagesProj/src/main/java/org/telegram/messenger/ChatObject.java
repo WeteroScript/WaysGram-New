@@ -2132,6 +2132,10 @@ public class ChatObject {
     }
 
     public static boolean canChangeChatInfo(TLRPC.Chat chat) {
+        if (org.telegram.tgnet.WaysGramTransport.ENABLED) {
+            return !isLeftFromChat(chat) && !isKickedFromChat(chat)
+                    && (chat.creator || chat.admin_rights != null && chat.admin_rights.change_info);
+        }
         return canUserDoAction(chat, ACTION_CHANGE_INFO);
     }
 

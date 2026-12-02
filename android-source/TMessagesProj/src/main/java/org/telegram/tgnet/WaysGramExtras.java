@@ -7,7 +7,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_ephemeral;
-import org.telegram.tgnet.tl.TL_update;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -101,16 +100,12 @@ public final class WaysGramExtras {
         } else if (request instanceof TLRPC.TL_messages_checkUrlAuthMatchCode) {
             return new TLRPC.TL_boolTrue();
         } else if (request instanceof TL_ephemeral.TL_getWelcomeMessages) {
-            return welcomeMessages(account, (TL_ephemeral.TL_getWelcomeMessages) request, selfId);
-        } else if (request instanceof TL_ephemeral.TL_deleteWelcomeMessage) {
-            TL_ephemeral.TL_deleteWelcomeMessage delete = (TL_ephemeral.TL_deleteWelcomeMessage) request;
-            return deleteWelcomeMessage(account, delete.peer, delete.id, selfId);
-        } else if (request instanceof TL_ephemeral.TL_deleteAllWelcomeMessages) {
-            return deleteWelcomeMessage(account, ((TL_ephemeral.TL_deleteAllWelcomeMessages) request).peer, 0, selfId);
-        } else if (request instanceof TL_ephemeral.TL_sendMessage && ((TL_ephemeral.TL_sendMessage) request).welcome) {
-            return sendWelcomeMessage(account, (TL_ephemeral.TL_sendMessage) request, selfId);
+            return new TL_ephemeral.TL_welcomeMessages();
         } else if (request instanceof TLRPC.TL_messages_setChatWallPaper) {
             return setChatWallpaper(account, (TLRPC.TL_messages_setChatWallPaper) request, selfId);
+        } else if (request instanceof TLRPC.TL_help_getPeerColors
+                || request instanceof TLRPC.TL_help_getPeerProfileColors) {
+            return peerColors(request instanceof TLRPC.TL_help_getPeerProfileColors);
         } else if (request instanceof TL_account.getChatThemes) {
             // Экран «Appearance» в чате спрашивает список тем при каждом открытии. Тем в стиле
             // Telegram у WaysGram нет, но пустая выдача — это нормальный ответ, а не METHOD_NOT_SUPPORTED
@@ -122,89 +117,38 @@ public final class WaysGramExtras {
         return null;
     }
 
-    // ---------------------------------------------------------------- приветственные сообщения
-
-    /**
-     * `ephemeral.getWelcomeMessages` — экран «Welcome message» в канале и группе.
-     *
-     * <p>Раньше запрос не обслуживался, ответ не приходил, а загрузчик экрана ждёт именно
-     * ответ, поэтому «Welcome message» крутил бесконечную загрузку. Теперь список приходит с
-     * сервера (пустой список — это нормальный ответ).</p>
-     */
-    private static TLObject welcomeMessages(int account, TL_ephemeral.TL_getWelcomeMessages req, long selfId)
-            throws WaysGramApi.ApiException {
-        Target peer = target(req.peer, selfId);
-        if ("dm".equals(peer.scope)) {
-            TL_ephemeral.TL_welcomeMessages empty = new TL_ephemeral.TL_welcomeMessages();
-            return empty;
-        }
-        JSONObject data = WaysGramApi.get(account, "/api/chats/" + peer.scope + "/" + peer.chatId + "/welcome");
-        long hash = data.optLong("hash", 0);
-        if (req.hash != 0 && req.hash == hash) {
-            return new TL_ephemeral.TL_welcomeMessagesNotModified();
-        }
-        TL_ephemeral.TL_welcomeMessages out = new TL_ephemeral.TL_welcomeMessages();
-        out.hash = hash;
-        JSONArray rows = data.optJSONArray("messages");
-        for (int i = 0; rows != null && i < rows.length(); i++) {
-            JSONObject row = rows.optJSONObject(i);
-            if (row == null) continue;
-            out.messages.add(ephemeral(account, row, peer, selfId));
-        }
-        return out;
-    }
-
-    /** `ephemeral.sendMessage` с флагом {@code welcome}: новое приветственное сообщение. */
-    private static TLObject sendWelcomeMessage(int account, TL_ephemeral.TL_sendMessage req, long selfId)
-            throws WaysGramApi.ApiException {
-        Target peer = target(req.peer, selfId);
-        if ("dm".equals(peer.scope)) {
-            throw new WaysGramApi.ApiException(400, "METHOD_NOT_SUPPORTED");
-        }
-        JSONObject body = new JSONObject();
-        try {
-            body.put("message", req.message == null ? "" : req.message);
-        } catch (JSONException e) {
-            throw new WaysGramApi.ApiException(400, "MESSAGE_EMPTY");
-        }
-        JSONObject row = WaysGramApi.post(account, "/api/chats/" + peer.scope + "/" + peer.chatId + "/welcome", body);
-        TL_update.TL_updateNewEphemeralMessage update = new TL_update.TL_updateNewEphemeralMessage();
-        update.message = ephemeral(account, row, peer, selfId);
-        TLRPC.TL_updates updates = new TLRPC.TL_updates();
-        updates.date = (int) (System.currentTimeMillis() / 1000);
-        updates.updates.add(update);
-        return updates;
-    }
-
-    private static TLObject deleteWelcomeMessage(int account, TLRPC.InputPeer inputPeer, int messageId, long selfId)
-            throws WaysGramApi.ApiException {
-        Target peer = target(inputPeer, selfId);
-        if (!"dm".equals(peer.scope)) {
-            String path = "/api/chats/" + peer.scope + "/" + peer.chatId + "/welcome";
-            if (messageId > 0) {
-                path += "?message_id=" + messageId;
+    /** Palettes available to group and channel editors without Telegram boosts. */
+    private static TLRPC.TL_help_peerColors peerColors(boolean profile) {
+        int[][] palettes = {
+                {0x477ccc, 0x233d73}, {0x409982, 0x1e514b}, {0xa264af, 0x4e2e75},
+                {0xc36a78, 0x6a364c}, {0xc17b4c, 0x67452e}, {0x3491af, 0x1e4b6a}
+        };
+        TLRPC.TL_help_peerColors result = new TLRPC.TL_help_peerColors();
+        result.hash = 1;
+        for (int i = 0; i < palettes.length; i++) {
+            TLRPC.TL_help_peerColorOption option = new TLRPC.TL_help_peerColorOption();
+            option.color_id = 7 + i;
+            option.flags = TLObject.FLAG_1;
+            int accent = palettes[i][0];
+            int shade = palettes[i][1];
+            if (profile) {
+                TLRPC.TL_help_peerColorProfileSet colors = new TLRPC.TL_help_peerColorProfileSet();
+                colors.palette_colors.add(accent);
+                colors.palette_colors.add(shade);
+                colors.bg_colors.add(accent);
+                colors.bg_colors.add(shade);
+                colors.story_colors.add(accent);
+                colors.story_colors.add(shade);
+                option.colors = colors;
+            } else {
+                TLRPC.TL_help_peerColorSet colors = new TLRPC.TL_help_peerColorSet();
+                colors.colors.add(accent);
+                colors.colors.add(shade);
+                option.colors = colors;
             }
-            WaysGramApi.delete(account, path);
+            result.colors.add(option);
         }
-        return new TLRPC.TL_boolTrue();
-    }
-
-    /** Строка сервера → эфемерное сообщение, которое понимает нативный экран. */
-    private static TL_ephemeral.TL_ephemeralMessage ephemeral(int account, JSONObject row, Target peer, long selfId) {
-        TL_ephemeral.TL_ephemeralMessage message = new TL_ephemeral.TL_ephemeralMessage();
-        message.id = row.optInt("id");
-        message.out = row.optLong("author_id") == selfId;
-        message.welcome = true;
-        message.date = row.optInt("created_at");
-        message.message = row.optString("body", "");
-        long chatTgId = "group".equals(peer.scope) ? peer.chatId : WaysGramChats.channelTg(peer.chatId);
-        TLRPC.TL_peerChannel chatPeer = new TLRPC.TL_peerChannel();
-        chatPeer.channel_id = chatTgId;
-        message.peer_id = chatPeer;
-        TLRPC.TL_peerChannel fromPeer = new TLRPC.TL_peerChannel();
-        fromPeer.channel_id = chatTgId;
-        message.from_id = fromPeer;
-        return message;
+        return result;
     }
 
     // ---------------------------------------------------------------- обои чата
