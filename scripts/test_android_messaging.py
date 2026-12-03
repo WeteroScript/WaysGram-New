@@ -708,6 +708,8 @@ class NativeMessagingSourceChecks(unittest.TestCase):
 
     def test_format_entities_bridge_single_messages(self):
         mapper = self.source('tgnet/WaysGramMapper.java')
+        self.assertIn('Long.parseLong(item.optString("document_id", ""))', mapper)
+        self.assertNotIn('.document_id = item.optLong("document_id")', mapper)
         transport = self.source('tgnet/WaysGramTransport.java')
         chats = self.source('tgnet/WaysGramChats.java')
         messages = self.source('tgnet/WaysGramMessages.java')

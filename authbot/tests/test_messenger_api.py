@@ -8032,7 +8032,8 @@ def test_text_entities_round_trip_all_scopes_and_forward(api_env, monkeypatch) -
     async def scenario():
         h = lambda uid: {'Authorization': f'Bearer entity-{uid}'}
         body = '  A🌷bc  '
-        entities = [{'type': 'bold', 'offset': 3, 'length': 2},
+        entities = [{'type': 'custom_emoji', 'offset': 3, 'length': 2, 'document_id': '5832279504491381685'},
+                    {'type': 'bold', 'offset': 3, 'length': 2},
                     {'type': 'italic', 'offset': 3, 'length': 4},
                     {'type': 'text_url', 'offset': 5, 'length': 2, 'url': 'https://example.org/a'},
                     {'type': 'pre', 'offset': 0, 'length': 2, 'language': 'python'}]

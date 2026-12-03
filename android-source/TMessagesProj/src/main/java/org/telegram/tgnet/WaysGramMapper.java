@@ -530,7 +530,19 @@ public class WaysGramMapper {
             String type = item.optString("type", "");
             TLRPC.MessageEntity entity;
             switch (type) {
-                case "custom_emoji": entity = new TLRPC.TL_messageEntityCustomEmoji(); ((TLRPC.TL_messageEntityCustomEmoji) entity).document_id = item.optLong("document_id"); break;
+                case "custom_emoji": {
+                    // Android's JSONObject.optLong parses quoted numbers through double.
+                    try {
+                        long documentId = Long.parseLong(item.optString("document_id", ""));
+                        if (documentId <= 0) continue;
+                        TLRPC.TL_messageEntityCustomEmoji emoji = new TLRPC.TL_messageEntityCustomEmoji();
+                        emoji.document_id = documentId;
+                        entity = emoji;
+                    } catch (NumberFormatException ignored) {
+                        continue;
+                    }
+                    break;
+                }
                 case "bold": entity = new TLRPC.TL_messageEntityBold(); break;
                 case "italic": entity = new TLRPC.TL_messageEntityItalic(); break;
                 case "underline": entity = new TLRPC.TL_messageEntityUnderline(); break;
