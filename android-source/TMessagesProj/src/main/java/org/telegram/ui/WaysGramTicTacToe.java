@@ -231,7 +231,7 @@ final class WaysGramTicTacToe {
         TextView view = new TextView(context);
         view.setTextSize(size);
         view.setTextColor(color(colorKey));
-        if (textId != 0) view.setText(textId);
+        if (textId != 0) view.setText(string(textId));
         if (bold) view.setTypeface(AndroidUtilities.bold());
         view.setGravity(Gravity.CENTER);
         return view;

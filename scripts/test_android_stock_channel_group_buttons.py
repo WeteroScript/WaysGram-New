@@ -58,6 +58,12 @@ class StockChannelGroupButtonChecks(unittest.TestCase):
             chat,
         )
 
+    def test_minigame_labels_use_the_packaged_localization(self):
+        game = self.source("ui/WaysGramTicTacToe.java")
+        self.assertIn("view.setText(string(textId))", game)
+        self.assertIn("return LocaleController.getString(id);", game)
+        self.assertNotIn("view.setText(textId)", game)
+
     def test_profile_uses_stock_calls_statistics_and_has_no_slow_mode_button(self):
         profile = self.source("ui/ProfileActivity.java")
         self.assertNotIn("waysGramBroadcast", profile)
