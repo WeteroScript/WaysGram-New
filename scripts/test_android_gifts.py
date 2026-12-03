@@ -250,6 +250,20 @@ class AndroidGiftSourceChecks(unittest.TestCase):
         self.assertIn("if (onSuccess != null)", flow)
         self.assertIn("WaysGramGiftUpgrade.notifyDataChanged()", flow)
 
+    def test_gift_transfer_explains_paid_message_rejection(self):
+        sheet = self.source("ui/Stars/StarGiftSheet.java")
+        warning = sheet.split("private String waysGramGiftTransferFeeWarning(", 1)[1]
+        warning = warning.split("private void confirmWaysGramTransfer(", 1)[0]
+        self.assertIn("apiError.status != 402", warning)
+        self.assertIn('"MESSAGE_FEE_UNSUPPORTED_FOR_SEND_TYPE".equals(detail.optString("code"))', warning)
+        self.assertIn('detail.optLong("stars")', warning)
+        handler = sheet.split("String text = waysGramGiftTransferFeeWarning(error);", 1)[1]
+        self.assertLess(handler.index("if (text == null)"), handler.index("Если ответ потерян"))
+        self.assertIn(".setMessage(text)", handler)
+        for locale in ("values", "values-ru"):
+            strings = self.archive.read(f"WaysGram-Android/TMessagesProj/src/main/res/{locale}/strings.xml").decode()
+            self.assertRegex(strings, r'name="WaysGramGiftTransferPaidMessagePrice">[^<]*%1\$s')
+
     def test_catalog_does_not_wait_for_all_artwork(self):
         bridge = self.source("tgnet/WaysGramGifts.java")
         start = bridge.index("public static TL_stars.StarGifts catalog(")

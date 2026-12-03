@@ -8766,6 +8766,8 @@
     <string name="StarGiftReasonOfferRefund">Возврат средств за предложение о покупке</string>
     <string name="StarGiftUpgradeGiftFrom">"Подарок от "</string>
     <string name="StarGiftTransactionGiftTransfer">Передача подарка</string>
+    <string name="WaysGramGiftTransferPaidMessage">У получателя включены платные сообщения. Передача подарка в такой чат пока недоступна.</string>
+    <string name="WaysGramGiftTransferPaidMessagePrice">У получателя включены платные сообщения. Стоимость одного сообщения — ⭐ %1$s. Передача подарка в такой чат пока недоступна.</string>
     <string name="StarGiftTransactionGiftTransferRefund">Возврат средств за передачу подарка</string>
     <string name="StarGiftTransactionGiftSale">Продажа подарка</string>
     <string name="StarGiftTransactionGiftSaleRefund">Возврат средств после продажи подарка</string>

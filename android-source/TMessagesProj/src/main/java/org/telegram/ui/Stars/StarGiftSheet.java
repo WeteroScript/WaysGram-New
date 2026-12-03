@@ -7706,6 +7706,22 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         selector[0].show();
     }
 
+    private String waysGramGiftTransferFeeWarning(Exception error) {
+        if (!(error instanceof org.telegram.tgnet.WaysGramApi.ApiException)) return null;
+        org.telegram.tgnet.WaysGramApi.ApiException apiError = (org.telegram.tgnet.WaysGramApi.ApiException) error;
+        if (apiError.status != 402 || TextUtils.isEmpty(apiError.detail)) return null;
+        try {
+            JSONObject detail = new JSONObject(apiError.detail);
+            if (!"MESSAGE_FEE_UNSUPPORTED_FOR_SEND_TYPE".equals(detail.optString("code"))) return null;
+            long stars = detail.optLong("stars");
+            return stars > 0
+                    ? formatString(R.string.WaysGramGiftTransferPaidMessagePrice, formatNumber(stars, '\u00a0'))
+                    : getString(R.string.WaysGramGiftTransferPaidMessage);
+        } catch (org.json.JSONException ignored) {
+            return null;
+        }
+    }
+
     private void confirmWaysGramTransfer(String serial, long recipient, String key,
             android.content.SharedPreferences pending, String prefix, boolean retry) {
         confirmWaysGramTransfer(serial, recipient, key, pending, prefix, retry, null);
@@ -7777,11 +7793,15 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                             }
                             AndroidUtilities.runOnUIThread(() -> {
                                 waysGramTransferInFlight = false;
-                                String text = error.getMessage();
-                                if (TextUtils.isEmpty(text)) text = "Не удалось передать подарок";
+                                String text = waysGramGiftTransferFeeWarning(error);
+                                if (text == null) {
+                                    text = error.getMessage();
+                                    if (TextUtils.isEmpty(text)) text = "Не удалось передать подарок";
+                                    text += "\nЕсли ответ потерян, повторите запрос тому же получателю.";
+                                }
                                 new AlertDialog.Builder(getContext(), resourcesProvider)
-                                        .setTitle("Передача подарка")
-                                        .setMessage(text + "\nЕсли ответ потерян, повторите запрос тому же получателю.")
+                                        .setTitle(getString(R.string.StarGiftTransactionGiftTransfer))
+                                        .setMessage(text)
                                         .setPositiveButton(getString(R.string.OK), null).show();
                             });
                         }

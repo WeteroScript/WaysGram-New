@@ -8869,6 +8869,8 @@
     <string name="StarGiftReasonOfferRefund">Gift Offer Refund</string>
     <string name="StarGiftUpgradeGiftFrom">Gift From</string>
     <string name="StarGiftTransactionGiftTransfer">Gift Transfer</string>
+    <string name="WaysGramGiftTransferPaidMessage">The recipient charges for messages. Gift transfers to paid chats are currently unavailable.</string>
+    <string name="WaysGramGiftTransferPaidMessagePrice">The recipient charges ⭐ %1$s per message. Gift transfers to paid chats are currently unavailable.</string>
     <string name="StarGiftTransactionGiftTransferRefund">Refunded Gift Transfer</string>
     <string name="StarGiftTransactionGiftSale">Gift Sale</string>
     <string name="StarGiftTransactionGiftSaleRefund">Refunded Gift Sale</string>
