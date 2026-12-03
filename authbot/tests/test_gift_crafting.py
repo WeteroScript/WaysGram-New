@@ -76,6 +76,42 @@ async def craft_state(path):
         return {key: json.loads(raw) for key, raw in await cur.fetchall()}
 
 
+
+def test_authbot_admin_can_check_and_enable_crafting_by_collection_name(env, monkeypatch):
+    path, _ = env
+
+    async def catalog():
+        return [{"id": GIFT_ID, "title": "Resistance Dog", "catalog_source": "telegram_mtproto"}]
+
+    monkeypatch.setattr(bot_module, "telegram_gift_rows", catalog)
+    monkeypatch.setattr(bot_module, "mtproto_gift_catalog", CraftProvider())
+    monkeypatch.setattr(bot_module, "ADMIN_ID", ADMIN)
+
+    async def command(text, user_id=ADMIN):
+        replies = []
+
+        async def answer(text):
+            replies.append(text)
+
+        await bot_module.craft_admin_handler(SimpleNamespace(
+            text=text, from_user=SimpleNamespace(id=user_id), chat=SimpleNamespace(type="private"), answer=answer,
+        ))
+        return replies[-1]
+
+    async def scenario():
+        await seed(path)
+        assert "Доступ запрещён" in await command("/craft Resistance Dog | 650 | 0", user_id=101)
+        assert "не включён" in await command("/craft Resistance Dog")
+        assert "Крафт включён" in await command("/craft Resistance Dog | 650 | 0")
+        assert "650‰" in await command("/craft Resistance Dog")
+        async with await client_for(craft_app(path)) as client:
+            response = await client.get("/api/me/gifts", headers=headers(101))
+            assert response.status_code == 200
+            assert all(row["can_craft_at"] == 1 for row in response.json()["gifts"])
+
+    run(scenario())
+
+
 def test_craft_success_keeps_anchor_consumes_other_inputs_and_is_idempotent(env):
     path, _ = env
 

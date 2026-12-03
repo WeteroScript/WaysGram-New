@@ -213,36 +213,39 @@ async def complete_craft(db, uid, ingredients, pool, inherited, won, now, assign
     return {**result, "message_id": message_id}
 
 
+async def configure_collection(database_path, provider, gift_id: str, chance, min_age):
+    if not re.fullmatch(r"[1-9][0-9]{0,18}", gift_id) or int(gift_id) >= 2**63:
+        raise HTTPException(400, "Некорректный идентификатор коллекции")
+    if type(chance) is not int or not 1 <= chance <= 1000 or type(min_age) is not int or not 0 <= min_age <= 2**31 - 1:
+        raise HTTPException(400, "Укажите шанс в промилле и минимальный возраст подарка в секундах")
+    if provider is None:
+        raise HTTPException(503, "Каталог Telegram недоступен")
+    try:
+        metadata = await asyncio.wait_for(provider.crafting_metadata(database_path, gift_id), timeout=25)
+    except Exception as error:
+        raise HTTPException(502, "Не удалось получить данные крафта Telegram") from error
+    if metadata["source"] != "full" or not metadata["models"] or not metadata["attribute_permilles"]:
+        raise HTTPException(409, "Telegram ещё не предоставил полный набор данных для этой коллекции")
+    async with aiosqlite.connect(database_path) as db:
+        db.row_factory = aiosqlite.Row
+        await db.execute("BEGIN IMMEDIATE")
+        await collect_pool(db, gift_id)
+        await db.execute("""INSERT INTO gift_crafting_rules VALUES(?,?,?,?)
+            ON CONFLICT(gift_id) DO UPDATE SET chance_permille=excluded.chance_permille,
+            min_age_seconds=excluded.min_age_seconds,inheritance_json=excluded.inheritance_json""",
+            (gift_id, chance, min_age, json.dumps(metadata["attribute_permilles"])))
+        await db.commit()
+    return {"gift_id": gift_id, "chance_permille": chance, "min_age_seconds": min_age}
+
+
 def register_routes(router, db_path, current_user, is_admin, gift_provider, assign_unique_number,
                     idempotency_descriptor, idempotency_lookup, idempotency_store, record_event):
     @router.put(RULE_PATH)
     async def configure(gift_id: str, payload: dict, authorization: str | None = Header(default=None)):
         if not is_admin(await current_user(authorization)):
             raise HTTPException(403, "Требуются права администратора")
-        if not re.fullmatch(r"[1-9][0-9]{0,18}", gift_id) or int(gift_id) >= 2**63:
-            raise HTTPException(400, "Некорректный идентификатор коллекции")
-        chance, min_age = payload.get("chance_permille"), payload.get("min_age_seconds")
-        if type(chance) is not int or not 1 <= chance <= 1000 or type(min_age) is not int or not 0 <= min_age <= 2**31 - 1:
-            raise HTTPException(400, "Укажите шанс в промилле и минимальный возраст подарка в секундах")
-        provider = gift_provider()
-        if provider is None:
-            raise HTTPException(503, "Каталог Telegram недоступен")
-        try:
-            metadata = await asyncio.wait_for(provider.crafting_metadata(db_path(), gift_id), timeout=25)
-        except Exception as error:
-            raise HTTPException(502, "Не удалось получить данные крафта Telegram") from error
-        if metadata["source"] != "full" or not metadata["models"] or not metadata["attribute_permilles"]:
-            raise HTTPException(409, "Telegram ещё не предоставил полный набор данных для этой коллекции")
-        async with aiosqlite.connect(db_path()) as db:
-            db.row_factory = aiosqlite.Row
-            await db.execute("BEGIN IMMEDIATE")
-            await collect_pool(db, gift_id)
-            await db.execute("""INSERT INTO gift_crafting_rules VALUES(?,?,?,?)
-                ON CONFLICT(gift_id) DO UPDATE SET chance_permille=excluded.chance_permille,
-                min_age_seconds=excluded.min_age_seconds,inheritance_json=excluded.inheritance_json""",
-                (gift_id, chance, min_age, json.dumps(metadata["attribute_permilles"])))
-            await db.commit()
-        return {"gift_id": gift_id, "chance_permille": chance, "min_age_seconds": min_age}
+        return await configure_collection(db_path(), gift_provider(), gift_id,
+                                          payload.get("chance_permille"), payload.get("min_age_seconds"))
 
     @router.delete(RULE_PATH)
     async def disable(gift_id: str, authorization: str | None = Header(default=None)):

@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field
 import uvicorn
 from cryptography.fernet import Fernet, InvalidToken
 import gift_upgrades
+import gift_crafting
 import waysgram_gifts
 import fragment_webapp
 from messenger_api import _assign_unique_number, _gift_attribute_rows, _gift_supports_upgrade, _normalise_attribute_name
@@ -2902,6 +2903,68 @@ async def givenft_handler(message: Message) -> None:
     if parsed["unused"]:
         lines.append("Не использовано: " + " ".join(parsed["unused"]))
     await message.answer("\n".join(lines))
+
+
+CRAFT_USAGE = (
+    "Проверка: /craft название коллекции или ID\n"
+    "Включение: /craft название или ID | шанс в промилле | ожидание в часах"
+)
+
+
+@router.message(Command("craft"))
+async def craft_admin_handler(message: Message) -> None:
+    if (not message.from_user or not is_private_admin_chat(message)
+            or not await is_authbot_admin(message.from_user.id)):
+        await message.answer("Доступ запрещён.")
+        return
+    parts = (message.text or "").split(maxsplit=1)
+    args = [value.strip() for value in parts[1].split("|")] if len(parts) == 2 else []
+    if len(args) not in (1, 3) or not all(args):
+        await message.answer(CRAFT_USAGE)
+        return
+    selector = args[0]
+    matches = [
+        row for row in await telegram_gift_rows()
+        if row["catalog_source"] != "waysgram_manual"
+        and (str(row["id"]) == selector or row["title"].casefold() == selector.casefold())
+    ]
+    if len(matches) != 1:
+        if matches:
+            choices = ", ".join(str(row["id"]) for row in matches[:10])
+            await message.answer(f"Найдено несколько коллекций. Укажите ID: {choices}.")
+        else:
+            await message.answer("Коллекция не найдена в каталоге Telegram.")
+        return
+    gift = matches[0]
+    gift_id = str(gift["id"])
+    title = gift["title"]
+    if len(args) == 1:
+        async with aiosqlite.connect(DATABASE_PATH) as db:
+            cursor = await db.execute(
+                "SELECT chance_permille,min_age_seconds FROM gift_crafting_rules WHERE gift_id=?", (gift_id,)
+            )
+            rule = await cursor.fetchone()
+        if rule is None:
+            await message.answer(f"{title} ({gift_id})\nКрафт для коллекции не включён.\n\n{CRAFT_USAGE}")
+        else:
+            await message.answer(f"{title} ({gift_id})\nКрафт включён. Шанс одного NFT: {rule[0]}‰. "
+                                 f"Минимальный возраст: {rule[1]} сек.")
+        return
+    try:
+        if not re.fullmatch(r"[0-9]{1,8}", args[1]) or not re.fullmatch(r"[0-9]{1,8}", args[2]):
+            raise ValueError
+        chance, min_age = int(args[1]), int(args[2]) * 3600
+    except ValueError:
+        await message.answer(CRAFT_USAGE)
+        return
+    try:
+        await gift_crafting.configure_collection(DATABASE_PATH, mtproto_gift_catalog, gift_id, chance, min_age)
+    except HTTPException as error:
+        await message.answer(f"{title}: {error.detail}")
+        return
+    log.info("Configured craft rule for gift %s by admin %d", gift_id, message.from_user.id)
+    await message.answer(f"Крафт включён для {title}. Шанс одного NFT: {chance}‰. "
+                         f"Минимальный возраст: {args[2]} ч.")
 
 
 @router.message(Command("admin"))
