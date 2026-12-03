@@ -1112,6 +1112,74 @@ def test_givenft_command_grants_an_nft_with_random_missing_layers(panel) -> None
     assert query(path, "SELECT COUNT(*) FROM gift_transactions WHERE event_type='admin_grant'") == [(3,)]
 
 
+def test_givenft_can_issue_every_plush_pepe_craft_model(panel):
+    import gift_model_fallbacks
+
+    path, _ = panel
+    user_id = _prepare_receiver()
+    gift_id = gift_model_fallbacks.PLUSH_PEPE_ID
+    models = gift_model_fallbacks.craft_models(gift_id)
+    assert len(models) == 31
+
+    async def scenario():
+        await messenger_api.store_telegram_gifts(path, [{
+            "id": gift_id, "title": "Plush Pepe", "star_count": 100, "upgrade_star_count": 25,
+            "sticker": {"file_id": "plush-pepe-file", "file_unique_id": "plush-pepe-id"},
+        }], int(time.time()))
+        for model in models:
+            message = Msg(f'/givenft @nft_receiver "Plush Pepe" "{model["name"]}"')
+            await bot_module.givenft_handler(message)
+            assert f'Модель: {model["name"]}' in message.sent[-1][0], message.sent
+
+        denied = Msg('/givenft @nft_receiver "Plush Pepe" "Amethyst Ascension"')
+        denied.from_user.id = user_id
+        await bot_module.givenft_handler(denied)
+        assert denied.sent[-1][0] == "Доступ запрещён."
+
+    run(scenario())
+
+    stored = query(path, """SELECT upgrade_level,attributes_json FROM user_gifts
+                          WHERE owner_telegram_id=? ORDER BY id""", (user_id,))
+    assert len(stored) == len(models)
+    for (upgrade_level, raw), model in zip(stored, models):
+        attributes = json.loads(raw)
+        traits = attributes["collectible_traits"]
+        assert upgrade_level == 1 and attributes["crafted"]
+        assert attributes["upgrade_source"] == traits["roll_source"] == "admin_grant"
+        assert traits["model"]["name"] == model["name"]
+        assert traits["model"]["document_id"] == model["document_id"]
+        assert traits["model"]["rarity"] == model["rarity"]
+        assert not bot_module.gift_crafting.eligible_at(attributes, 1, 0)
+    assert query(path, "SELECT COUNT(*) FROM gift_transactions WHERE event_type='admin_grant'") == [(31,)]
+    assert query(path, "SELECT COUNT(*) FROM gift_crafting_rules WHERE gift_id=?", (gift_id,)) == [(0,)]
+
+
+def test_givenft_accepts_remote_craft_models_for_other_collections(panel):
+    path, _ = panel
+    user_id = _prepare_receiver()
+    gift_id = "5832279504491381684"
+    run(messenger_api.store_telegram_gifts(path, [{
+        "id": gift_id, "title": "Resistance Dog", "star_count": 100, "upgrade_star_count": 25,
+        "sticker": {"file_id": "dog-file", "file_unique_id": "dog-id"},
+    }], int(time.time())))
+
+    async def scenario():
+        async with aiosqlite.connect(path) as db:
+            await db.execute("""INSERT INTO telegram_mtproto_gift_attributes
+                (gift_id,kind,name,document_id,rarity,fetched_at) VALUES(?,'craft_model','Craft Test',12345,'rare',1)""",
+                (gift_id,))
+            await db.commit()
+        message = Msg('/givenft @nft_receiver "Resistance Dog" "Craft Test"')
+        await bot_module.givenft_handler(message)
+        assert "Модель: Craft Test" in message.sent[-1][0], message.sent
+
+    run(scenario())
+    raw, = query(path, "SELECT attributes_json FROM user_gifts WHERE owner_telegram_id=?", (user_id,))[0]
+    attributes = json.loads(raw)
+    assert attributes["crafted"]
+    assert attributes["collectible_traits"]["model"]["document_id"] == 12345
+
+
 def test_givenft_requires_a_known_attribute(panel) -> None:
     _prepare_receiver()
     message = Msg("/givenft @nft_receiver Mellstroy НесуществующаяМодель")
@@ -1260,7 +1328,7 @@ def test_givenft_understands_a_short_collection_name(panel, monkeypatch) -> None
     async def fake_catalog():
         return catalog
 
-    async def fake_options(_db, _gift):
+    async def fake_options(_db, _gift, *, include_craft_models=False):
         return options
 
     granted: list[dict] = []
@@ -1291,7 +1359,7 @@ def test_givenft_compares_whole_words_only(panel, monkeypatch) -> None:
     async def fake_catalog():
         return catalog
 
-    async def fake_options(_db, _gift):
+    async def fake_options(_db, _gift, *, include_craft_models=False):
         return options
 
     granted: list[dict] = []
@@ -1333,7 +1401,7 @@ def test_givenft_matches_a_glued_catalogue_name(panel, monkeypatch) -> None:
     async def fake_catalog():
         return catalog
 
-    async def fake_options(_db, _gift):
+    async def fake_options(_db, _gift, *, include_craft_models=False):
         return options
 
     granted: list[dict] = []

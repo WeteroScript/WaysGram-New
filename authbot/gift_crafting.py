@@ -80,19 +80,27 @@ def attribute_identity(row, kind):
     return str(row.get("name") or "").strip().casefold()
 
 
+async def collection_models(db, gift_id: str):
+    bundled_models = gift_model_fallbacks.craft_models(gift_id)
+    if bundled_models:
+        return bundled_models
+    cur = await db.execute("""SELECT kind,position,name,document_id,rarity,permille,
+        center_color,edge_color,pattern_color,text_color
+        FROM telegram_mtproto_gift_attributes WHERE gift_id=? AND is_available=1
+        AND kind='craft_model' AND document_id<>0 AND name<>'' ORDER BY position""", (gift_id,))
+    return [dict(row) for row in await cur.fetchall()]
+
+
 async def collect_pool(db, gift_id: str):
     cur = await db.execute("""SELECT kind,position,name,document_id,rarity,permille,
         center_color,edge_color,pattern_color,text_color
         FROM telegram_mtproto_gift_attributes WHERE gift_id=? AND is_available=1
-        AND kind IN ('craft_model','pattern','backdrop') ORDER BY kind,position""", (gift_id,))
-    pool = {"craft_model": [], "pattern": [], "backdrop": []}
+        AND kind IN ('pattern','backdrop') ORDER BY kind,position""", (gift_id,))
+    pool = {"craft_model": await collection_models(db, gift_id), "pattern": [], "backdrop": []}
     for record in await cur.fetchall():
         row = dict(record)
         if row["name"] and (row["kind"] == "backdrop" or row["document_id"]):
             pool[row["kind"]].append(row)
-    bundled_models = gift_model_fallbacks.craft_models(gift_id)
-    if bundled_models:
-        pool["craft_model"] = bundled_models
     if not all(pool.values()):
         raise HTTPException(409, "Атрибуты для крафта ещё не загружены")
     return pool

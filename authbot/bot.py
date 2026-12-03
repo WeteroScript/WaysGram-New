@@ -1751,13 +1751,14 @@ NFT_SLOTS = ('model', 'backdrop', 'pattern')
 NFT_LABELS = {'model': 'Модель', 'backdrop': 'Фон', 'pattern': 'Узор (эмодзи)'}
 
 
-async def admin_nft_options(db, gift):
+async def admin_nft_options(db, gift, *, include_craft_models: bool = False):
     gift_id = str(gift['id'])
+    craft_models = await gift_crafting.collection_models(db, gift_id) if include_craft_models else []
     _, pool = gift_upgrades.pool_for_gift(gift_id)
     metadata = await _telegram_gift_metadata(db, gift_id)
     # Свои подарки (Mellstroy) не имеют пула Telegram, но их модели лежат в бандле,
     # а узоры и фоны берутся у подарка-донора — атрибуты у них есть.
-    if not waysgram_gifts.is_waysgram_gift(gift_id) and not _gift_supports_upgrade(gift_id, metadata):
+    if not craft_models and not waysgram_gifts.is_waysgram_gift(gift_id) and not _gift_supports_upgrade(gift_id, metadata):
         return {}
     live = await _gift_attribute_rows(db, gift_id)
     options = {}
@@ -1785,6 +1786,10 @@ async def admin_nft_options(db, gift):
             # pick one to mint a gift with exactly that artwork.
             for entry in gift_upgrades.special_models(gift_id):
                 trait = gift_upgrades.special_model_trait(entry)
+                by_name[_normalise_attribute_name(trait['name'])] = trait
+            for row in craft_models:
+                trait = gift_upgrades._live_traits(row, slot, len(craft_models))
+                trait["crafted"] = True
                 by_name[_normalise_attribute_name(trait['name'])] = trait
         options[slot] = list(by_name.values())
     return options
@@ -1932,7 +1937,9 @@ async def admin_grant_gifts(actor_id: int, payload: dict[str, Any], quantity: in
             if (source not in {"telegram", "waysgram"} or not isinstance(selected, dict)
                     or not selected or not set(selected) <= set(NFT_SLOTS)):
                 raise ValueError("Некорректный выбор NFT-подарка.")
-            options = await admin_nft_options(db, gift)
+            options = await admin_nft_options(
+                db, gift, include_craft_models=payload.get("include_craft_models") is True,
+            )
             if any(selected[slot] not in options.get(slot, []) for slot in selected):
                 raise ValueError("Атрибуты обновились. Выберите NFT-подарок заново.")
             gift_key, pool = gift_upgrades.pool_for_gift(gift_id)
@@ -1940,10 +1947,15 @@ async def admin_grant_gifts(actor_id: int, payload: dict[str, Any], quantity: in
             rolled = gift_upgrades.roll_traits(pool or {}, now, live=live, gift_id=gift_id)
             traits = {slot: rolled[slot] for slot in NFT_SLOTS}
             traits.update({slot: selected[slot] for slot in selected if slot in traits})
+            model = dict(traits["model"])
+            crafted = model.pop("crafted", False)
+            traits["model"] = model
             attributes = {"upgrade_level": 1, "upgrade_source": "admin_grant", "last_upgraded_at": now,
                           "collectible_traits": {"version": gift_upgrades.TRAITS_VERSION, "rolled_at": now,
                               "roll_source": "admin_grant", "strict_artwork": True, **traits,
                               "rarity": gift_upgrades._rarest(t["rarity"] for t in traits.values())}}
+            if crafted:
+                attributes["crafted"] = True
         snapshot = json.dumps(metadata, ensure_ascii=False, separators=(",", ":"))
         for _ in range(quantity):
             serial = "WG-" + secrets.token_hex(6).upper()
@@ -2697,7 +2709,7 @@ GIVENFT_USAGE = (
     "Формат: /givenft @кому Подарок Модель Фон Узор [количество]\n"
     "Порядок модели, фона и узора любой — слова ищутся по названиям атрибутов коллекции, "
     "названия с пробелами берите в кавычки. Пропущенный слой докатывается случайно.\n"
-    "Пример: /givenft @user Mellstroy \"Gucci Leap\" Black Diamonds 2"
+    "Пример: /givenft @user \"Plush Pepe\" \"Amethyst Ascension\""
 )
 
 
@@ -2836,7 +2848,7 @@ async def admin_parse_givenft(request: str) -> dict[str, Any]:
         consumed = 0
         options: dict[str, Any] = {}
         for score, matched_words, candidate in ranked[:8]:
-            candidate_options = await admin_nft_options(db, candidate)
+            candidate_options = await admin_nft_options(db, candidate, include_craft_models=True)
             if not candidate_options:
                 continue
             gift = candidate
@@ -2889,7 +2901,7 @@ async def givenft_handler(message: Message) -> None:
     try:
         await admin_grant_gifts(message.from_user.id,
                                 {"user_id": parsed["user_id"], "gift": parsed["gift"],
-                                 "selected": parsed["selected"]},
+                                 "selected": parsed["selected"], "include_craft_models": True},
                                 parsed["quantity"])
     except ValueError as error:
         await message.answer(str(error))
