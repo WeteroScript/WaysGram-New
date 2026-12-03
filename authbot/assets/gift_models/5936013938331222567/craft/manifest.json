@@ -1,0 +1,191 @@
+{
+  "gift_id": "5936013938331222567",
+  "models": [
+    {
+      "name": "Frosted Laminate",
+      "file": "Frosted_Laminate.tgs",
+      "rarity": "epic",
+      "document_id": -83100000001
+    },
+    {
+      "name": "Iris Satin",
+      "file": "Iris_Satin.tgs",
+      "rarity": "epic",
+      "document_id": -83100000002
+    },
+    {
+      "name": "Jade Marquette",
+      "file": "Jade_Marquette.tgs",
+      "rarity": "epic",
+      "document_id": -83100000003
+    },
+    {
+      "name": "Malachite Veil",
+      "file": "Malachite_Veil.tgs",
+      "rarity": "epic",
+      "document_id": -83100000004
+    },
+    {
+      "name": "Onyx Ceramic",
+      "file": "Onyx_Ceramic.tgs",
+      "rarity": "epic",
+      "document_id": -83100000005
+    },
+    {
+      "name": "Opaline Prism",
+      "file": "Opaline_Prism.tgs",
+      "rarity": "epic",
+      "document_id": -83100000006
+    },
+    {
+      "name": "Silver Damascus",
+      "file": "Silver_Damascus.tgs",
+      "rarity": "epic",
+      "document_id": -83100000007
+    },
+    {
+      "name": "Teal Filigree",
+      "file": "Teal_Filigree.tgs",
+      "rarity": "epic",
+      "document_id": -83100000008
+    },
+    {
+      "name": "Ultraviolet Velvet",
+      "file": "Ultraviolet_Velvet.tgs",
+      "rarity": "epic",
+      "document_id": -83100000009
+    },
+    {
+      "name": "Volt Carbon",
+      "file": "Volt_Carbon.tgs",
+      "rarity": "epic",
+      "document_id": -83100000010
+    },
+    {
+      "name": "Amethyst Ascension",
+      "file": "Amethyst_Ascension.tgs",
+      "rarity": "legendary",
+      "document_id": -83100000011
+    },
+    {
+      "name": "Ancient Bronze",
+      "file": "Ancient_Bronze.tgs",
+      "rarity": "legendary",
+      "document_id": -83100000012
+    },
+    {
+      "name": "Auric Obsidian",
+      "file": "Auric_Obsidian.tgs",
+      "rarity": "legendary",
+      "document_id": -83100000013
+    },
+    {
+      "name": "Black Mercury",
+      "file": "Black_Mercury.tgs",
+      "rarity": "legendary",
+      "document_id": -83100000014
+    },
+    {
+      "name": "Ruby Intaglio",
+      "file": "Ruby_Intaglio.tgs",
+      "rarity": "legendary",
+      "document_id": -83100000015
+    },
+    {
+      "name": "Sapphire Cloisonne",
+      "file": "Sapphire_Cloisonne.tgs",
+      "rarity": "legendary",
+      "document_id": -83100000016
+    },
+    {
+      "name": "Spectral Onyx",
+      "file": "Spectral_Onyx.tgs",
+      "rarity": "legendary",
+      "document_id": -83100000017
+    },
+    {
+      "name": "Amber Resin",
+      "file": "Amber_Resin.tgs",
+      "rarity": "rare",
+      "document_id": -83100000018
+    },
+    {
+      "name": "Apricot Stone",
+      "file": "Apricot_Stone.tgs",
+      "rarity": "rare",
+      "document_id": -83100000019
+    },
+    {
+      "name": "Black Latex",
+      "file": "Black_Latex.tgs",
+      "rarity": "rare",
+      "document_id": -83100000020
+    },
+    {
+      "name": "Cobalt Glaze",
+      "file": "Cobalt_Glaze.tgs",
+      "rarity": "rare",
+      "document_id": -83100000021
+    },
+    {
+      "name": "Coral Enamel",
+      "file": "Coral_Enamel.tgs",
+      "rarity": "rare",
+      "document_id": -83100000022
+    },
+    {
+      "name": "Graphite Pinstripe",
+      "file": "Graphite_Pinstripe.tgs",
+      "rarity": "rare",
+      "document_id": -83100000023
+    },
+    {
+      "name": "Ivory Ink",
+      "file": "Ivory_Ink.tgs",
+      "rarity": "rare",
+      "document_id": -83100000024
+    },
+    {
+      "name": "Magenta Ripple",
+      "file": "Magenta_Ripple.tgs",
+      "rarity": "rare",
+      "document_id": -83100000025
+    },
+    {
+      "name": "Periwinkle Porcelain",
+      "file": "Periwinkle_Porcelain.tgs",
+      "rarity": "rare",
+      "document_id": -83100000026
+    },
+    {
+      "name": "Sage Porcelain",
+      "file": "Sage_Porcelain.tgs",
+      "rarity": "rare",
+      "document_id": -83100000027
+    },
+    {
+      "name": "Smoky Glass",
+      "file": "Smoky_Glass.tgs",
+      "rarity": "rare",
+      "document_id": -83100000028
+    },
+    {
+      "name": "Tangerine Dapple",
+      "file": "Tangerine_Dapple.tgs",
+      "rarity": "rare",
+      "document_id": -83100000029
+    },
+    {
+      "name": "Lagoon Opal",
+      "file": "Lagoon_Opal.tgs",
+      "rarity": "uncommon",
+      "document_id": -83100000030
+    },
+    {
+      "name": "Poppy Gloss",
+      "file": "Poppy_Gloss.tgs",
+      "rarity": "uncommon",
+      "document_id": -83100000031
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 import json
 from types import SimpleNamespace
 from uuid import uuid4
@@ -8,11 +9,12 @@ from fastapi import FastAPI
 
 import bot as bot_module
 import gift_crafting
+import gift_model_fallbacks
 from messenger_api import build_messenger_router
 from test_messenger_api import FakeBot, client_for, run
 from test_star_gifts import ADMIN, env, headers  # noqa: F401
 
-GIFT_ID = "5936013938331222567"
+GIFT_ID = "5832279504491381684"
 A = "WG-000000000001"
 B = "WG-000000000002"
 C = "WG-000000000003"
@@ -28,16 +30,16 @@ class CraftProvider:
         }
 
 
-def craft_app(path):
+def craft_app(path, provider=CraftProvider):
     app = FastAPI()
     app.include_router(build_messenger_router(
         path, bot_module.Store(path), FakeBot, bot_module.account_is_banned,
-        mtproto_gift_provider=CraftProvider, admin_id=ADMIN,
+        mtproto_gift_provider=provider, admin_id=ADMIN,
     ))
     return app
 
 
-async def seed(path):
+async def seed(path, gift_id=GIFT_ID):
     traits = {
         "version": 3, "rolled_at": 1,
         "model": {"name": "Original"},
@@ -48,12 +50,12 @@ async def seed(path):
     async with aiosqlite.connect(path) as db:
         await db.executemany("""INSERT INTO user_gifts(serial_number,gift_name,telegram_gift_id,
             owner_telegram_id,acquired_at,upgrade_level,attributes_json)
-            VALUES(?,'Collection',?,?,1,1,?)""", [(A, GIFT_ID, 101, raw), (B, GIFT_ID, 101, raw),
-                                                  (C, GIFT_ID, 102, raw)])
+            VALUES(?,'Collection',?,?,1,1,?)""", [(A, gift_id, 101, raw), (B, gift_id, 101, raw),
+                                                  (C, gift_id, 102, raw)])
         await db.executemany("""INSERT INTO telegram_mtproto_gift_attributes
             (gift_id,kind,name,document_id,permille,fetched_at) VALUES(?,?,?,?,1000,1)""",
-            [(GIFT_ID, "craft_model", "Craft version", 1001), (GIFT_ID, "pattern", "Pattern", 1002),
-             (GIFT_ID, "backdrop", "Backdrop", 0)])
+            [(gift_id, "craft_model", "Craft version", 1001), (gift_id, "pattern", "Pattern", 1002),
+             (gift_id, "backdrop", "Backdrop", 0)])
         await db.commit()
 
 
@@ -186,5 +188,53 @@ def test_craft_validates_preview_ownership_and_mini_game_lock_before_consuming(e
             async with aiosqlite.connect(path) as db:
                 cursor = await db.execute("SELECT id FROM messages WHERE sender_telegram_id=101 AND recipient_telegram_id=101")
                 assert await cursor.fetchall() == [(loss.json()["message_id"],)]
+
+    run(scenario())
+
+
+def test_plush_pepe_uses_only_bundled_craft_models_and_serves_the_result(env):
+    path, _ = env
+    gift_id = gift_model_fallbacks.PLUSH_PEPE_ID
+    config_path = f"/api/admin/telegram-gifts/{gift_id}/crafting"
+    models = gift_model_fallbacks.craft_models(gift_id)
+    expected_ids = {row["document_id"] for row in models}
+    assert len(models) == len(expected_ids) == 31
+    assert all(gift_model_fallbacks.model_for_name(gift_id, row["name"]) is None for row in models)
+
+    async def scenario():
+        await seed(path, gift_id)
+        async with await client_for(craft_app(path, provider=None)) as client:
+            owner = headers(101)
+            admin = headers(ADMIN)
+            assert (await client.get(PATH, headers=owner)).status_code == 409
+            data = await client.put(config_path, headers=admin, json={"chance_permille": 1000, "min_age_seconds": 0})
+            assert data.status_code == 200, data.text
+            report = (await client.get(config_path, headers=admin)).json()
+            assert report["source"] == "bundled"
+            assert {row["document_id"] for row in report["models"]} == expected_ids
+            for row in report["models"]:
+                download = await client.get(row["url"], headers=owner)
+                assert download.status_code == 200
+                assert download.headers["Content-Type"] == "application/x-tgsticker"
+                animation = json.loads(gzip.decompress(download.content))
+                assert (animation["w"], animation["h"], animation["fr"]) == (512, 512, 60)
+                assert animation["op"] > animation["ip"] and animation["layers"]
+
+            choices = (await client.get(PATH, headers=owner)).json()
+            assert {row["document_id"] for row in choices["models"]} == expected_ids
+            inventory = (await client.get("/api/me/gifts", headers=owner)).json()["gifts"]
+            assert all(row["can_craft_at"] == 1 for row in inventory)
+            preview = await make_preview(client, [A])
+            assert len(preview["models"]) == 31
+            result = await client.post(PATH, headers={**owner, "Idempotency-Key": str(uuid4())},
+                                       json={"serials": [A], "revision": preview["revision"]})
+            assert result.status_code == 200, result.text
+            assert result.json()["status"] == "crafted"
+            selected = result.json()["traits"]["model"]["document_id"]
+            assert selected in expected_ids
+            history = (await client.get("/api/me/gifts", headers=owner)).json()["gifts"]
+            reward = next(row for row in history if row["serial_number"] == A)
+            assert reward["attributes"]["collectible_traits"]["model"]["document_id"] == selected
+            assert reward["attributes"]["crafted"] and not reward.get("can_craft_at")
 
     run(scenario())

@@ -14,12 +14,15 @@ from collections import Counter
 import aiosqlite
 from fastapi import Header, HTTPException
 
+import gift_model_fallbacks
 import gift_upgrades
 import mini_games
 
 SERIAL = re.compile(r"WG-[A-F0-9]{12}")
 RULE_PATH = "/api/admin/telegram-gifts/{gift_id}/crafting"
 CRAFT_PATH = "/api/gifts/craft/{serial}"
+# Matches the default attribute inheritance matrix in Android's MessagesController.
+DEFAULT_INHERITANCE = ((90,), (80, 200), (70, 190, 460), (60, 180, 450, 1000))
 AVAILABLE = """
     SELECT g.*, n.unique_num
     FROM user_gifts g LEFT JOIN gift_unique_numbers n ON n.serial_number=g.serial_number
@@ -87,6 +90,9 @@ async def collect_pool(db, gift_id: str):
         row = dict(record)
         if row["name"] and (row["kind"] == "backdrop" or row["document_id"]):
             pool[row["kind"]].append(row)
+    bundled_models = gift_model_fallbacks.craft_models(gift_id)
+    if bundled_models:
+        pool["craft_model"] = bundled_models
     if not all(pool.values()):
         raise HTTPException(409, "Атрибуты для крафта ещё не загружены")
     return pool
@@ -213,18 +219,35 @@ async def complete_craft(db, uid, ingredients, pool, inherited, won, now, assign
     return {**result, "message_id": message_id}
 
 
+async def collection_metadata(database_path, provider, gift_id: str):
+    models = gift_model_fallbacks.craft_models(gift_id)
+    if models:
+        if provider is not None:
+            async with aiosqlite.connect(database_path) as db:
+                db.row_factory = aiosqlite.Row
+                try:
+                    await collect_pool(db, gift_id)
+                except HTTPException:
+                    await asyncio.wait_for(provider.attributes(database_path, gift_id, refresh=True), timeout=20)
+        return {"source": "bundled", "models": models, "attribute_permilles": DEFAULT_INHERITANCE,
+                "market_sample_count": 0, "market_sample_with_chance": 0}
+    if provider is None:
+        raise HTTPException(503, "Каталог Telegram недоступен")
+    return await asyncio.wait_for(provider.crafting_metadata(database_path, gift_id), timeout=25)
+
+
 async def configure_collection(database_path, provider, gift_id: str, chance, min_age):
     if not re.fullmatch(r"[1-9][0-9]{0,18}", gift_id) or int(gift_id) >= 2**63:
         raise HTTPException(400, "Некорректный идентификатор коллекции")
     if type(chance) is not int or not 1 <= chance <= 1000 or type(min_age) is not int or not 0 <= min_age <= 2**31 - 1:
         raise HTTPException(400, "Укажите шанс в промилле и минимальный возраст подарка в секундах")
-    if provider is None:
-        raise HTTPException(503, "Каталог Telegram недоступен")
     try:
-        metadata = await asyncio.wait_for(provider.crafting_metadata(database_path, gift_id), timeout=25)
+        metadata = await collection_metadata(database_path, provider, gift_id)
+    except HTTPException:
+        raise
     except Exception as error:
         raise HTTPException(502, "Не удалось получить данные крафта Telegram") from error
-    if metadata["source"] != "full" or not metadata["models"] or not metadata["attribute_permilles"]:
+    if metadata["source"] not in ("full", "bundled") or not metadata["models"] or not metadata["attribute_permilles"]:
         raise HTTPException(409, "Telegram ещё не предоставил полный набор данных для этой коллекции")
     async with aiosqlite.connect(database_path) as db:
         db.row_factory = aiosqlite.Row

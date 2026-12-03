@@ -9122,7 +9122,8 @@ def build_messenger_router(
             "url": (
                 f"/api/telegram/gifts/{quote(key, safe='')}/attributes/{document_id}"
             ),
-            "cached": _attribute_cached(provider, document_id),
+            "cached": (bool(gift_model_fallbacks.model_for_document(key, document_id, synthetic=True))
+                       if document_id < 0 else _attribute_cached(provider, document_id)),
         }
 
     @router.get("/api/admin/telegram-gifts/{gift_id}/crafting")
@@ -9137,10 +9138,10 @@ def build_messenger_router(
         provider = _gift_provider()
         if waysgram_gifts.is_waysgram_gift(key):
             raise HTTPException(404, "У этой коллекции нет источника в Telegram")
-        if provider is None:
-            raise HTTPException(503, "Каталог подарков Telegram недоступен")
         try:
-            data = await asyncio.wait_for(provider.crafting_metadata(db_path(), key), timeout=25)
+            data = await gift_crafting.collection_metadata(db_path(), provider, key)
+        except HTTPException:
+            raise
         except Exception as error:
             LOGGER.warning("Telegram crafting metadata request failed for %s: %s", key, type(error).__name__)
             raise HTTPException(502, "Не удалось получить данные крафта Telegram") from error

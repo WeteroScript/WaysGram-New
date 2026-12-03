@@ -1,12 +1,13 @@
 """Pinned, exact-name artwork fallback for WaysGram-exclusive models.
 
-Two packs are bundled with the backend:
+Artwork bundled with the backend:
 
 * Heart Locket — the official Telegram model set, kept as a last resort when a live
   file reference expires;
 * Plush Pepe — the WaysGram-exclusive model, a WebM animation with an alpha channel.
   The app ships the same file, so the model is visible offline; this copy answers the
   ``attributes/{document_id}`` request when the client has not installed it yet.
+* The Plush Pepe craft rewards have their own manifest and are resolved by ID only.
 
 Synthetic negative document IDs are local to WaysGram; they are never persisted as
 Telegram IDs. Do not guess a model from its chance or position in a partial pool.
@@ -31,8 +32,10 @@ _SUFFIX_MIME = {".tgs": "application/x-tgsticker", ".webm": "video/webm"}
 
 
 @lru_cache(maxsize=16)
-def _models(gift_id: str = HEART_LOCKET_ID) -> tuple[dict[str, dict[str, Any]], dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
+def _models(gift_id: str, *, crafted: bool = False) -> tuple[dict[str, dict[str, Any]], dict[int, dict[str, Any]], dict[int, dict[str, Any]]]:
     root = _ROOT / gift_id
+    if crafted:
+        root = root / "craft"
     try:
         manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -55,6 +58,11 @@ def _models(gift_id: str = HEART_LOCKET_ID) -> tuple[dict[str, dict[str, Any]], 
         if not path.is_file():
             continue
         entry = {"name": name, "document_id": doc_id, "path": path, "mime": _SUFFIX_MIME[suffix]}
+        if crafted:
+            rarity = row.get("rarity")
+            if rarity not in ("uncommon", "rare", "epic", "legendary"):
+                continue
+            entry["rarity"] = rarity
         names[name.casefold()] = entry
         synthetic[doc_id] = entry
         if telegram_id > 0:
@@ -76,7 +84,18 @@ def model_for_document(gift_id: str, document_id: int, *, synthetic: bool) -> di
     key = str(gift_id or "").strip()
     if not key:
         return None
-    return _models(key)[1 if synthetic else 2].get(document_id)
+    if synthetic:
+        return _models(key)[1].get(document_id) or _models(key, crafted=True)[1].get(document_id)
+    return _models(key)[2].get(document_id)
+
+
+def craft_models(gift_id: str) -> list[dict[str, Any]]:
+    """Bundled rewards, kept out of the model-name and upgrade catalogs."""
+    return [
+        {"kind": "craft_model", "name": item["name"], "document_id": item["document_id"],
+         "rarity": item["rarity"], "position": position, "permille": 0, "mime_type": item["mime"]}
+        for position, item in enumerate(_models(gift_id, crafted=True)[1].values())
+    ]
 
 
 def names(gift_id: str) -> list[str]:

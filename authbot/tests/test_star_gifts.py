@@ -3555,7 +3555,7 @@ def test_hoarse_horse_shows_upgrade_with_stale_catalogue_and_waits_for_artwork(e
 
 def test_crafting_diagnostics_are_admin_only_and_exclude_craft_models_from_upgrades(env) -> None:
     path, _ = env
-    gift_id = "5936013938331222567"
+    gift_id = "5832279504491381684"
 
     class CraftProvider:
         async def attributes(self, database, key, refresh=False):
