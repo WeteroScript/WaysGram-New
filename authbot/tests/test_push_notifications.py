@@ -145,6 +145,39 @@ def test_channel_push_names_the_author_and_the_device_account(api_env, monkeypat
     assert data["body"] == "Привет"
 
 
+def test_group_custom_emoji_push_keeps_document_ids(api_env, monkeypatch) -> None:
+    path = api_env[0]
+    add_account(api_env, 98921, "emoji_sender")
+    add_account(api_env, 98922, "emoji_reader")
+    add_session(path, 98921, "emoji-sender-session")
+    add_session(path, 98922, "emoji-reader-session")
+    push_device(path, 98922, "emoji-reader-session", "device-token-98922")
+    sent = capture_push(monkeypatch)
+    document_id = "5832279504491381685"
+
+    async def scenario() -> None:
+        async with await client_for(api_env[3]) as client:
+            sender = {"Authorization": "Bearer emoji-sender-session"}
+            reader = {"Authorization": "Bearer emoji-reader-session"}
+            group = await client.post("/api/groups", headers=sender, json={"title": "Emoji"})
+            assert group.status_code == 201, group.text
+            group_id = group.json()["id"]
+            invite = await client.post(f"/api/groups/{group_id}/invites", headers=sender, json={})
+            assert invite.status_code in (200, 201), invite.text
+            joined = await client.post("/api/groups/join", headers=reader, json={"invite_link": invite.json()["invite_link"]})
+            assert joined.status_code == 200, joined.text
+            message = await client.post(f"/api/groups/{group_id}/messages", headers=sender,
+                                        json={"body": "🤖", "entities": [
+                                            {"type": "custom_emoji", "offset": 0, "length": 2, "document_id": document_id}
+                                        ]})
+            assert message.status_code == 201, message.text
+
+    run(scenario())
+    assert sent[0]["data"]["emoji_ids"] == document_id
+    assert sent[0]["data"]["body"] == "🤖"
+    assert "notification" not in sent[0]
+
+
 def test_admin_created_account_keeps_the_number_out_of_the_name(api_env, monkeypatch) -> None:
     """Аккаунт, заведённый администратором, больше не получает номер в имя."""
     import bot as bot_module

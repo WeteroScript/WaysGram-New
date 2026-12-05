@@ -7,11 +7,14 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Bundle;
 import android.os.Build;
 import android.service.notification.StatusBarNotification;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.core.app.Person;
 
 import com.google.firebase.messaging.RemoteMessage;
 
@@ -22,6 +25,7 @@ import org.telegram.tgnet.WaysGramChats;
 import org.telegram.tgnet.WaysGramPoller;
 import org.telegram.ui.LaunchActivity;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -43,6 +47,10 @@ public final class WaysGramPushNotifications {
     }
 
     public static void show(Context context, RemoteMessage message) {
+        show(context, message, false);
+    }
+
+    private static void show(Context context, RemoteMessage message, boolean refresh) {
         if (context == null || message == null) {
             return;
         }
@@ -119,8 +127,41 @@ public final class WaysGramPushNotifications {
                 .setGroup(groupKey)
                 .setContentIntent(contentIntent);
 
+        String stamp = messageId + ":" + message.getSentTime();
+        int account = accountFor(recipient);
+        boolean previewAllowed = account >= 0 && !org.telegram.messenger.SharedConfig.isWaitingForPasscodeEnter
+                && !org.telegram.messenger.AndroidUtilities.needShowPasscode();
+        List<Long> ids = WaysGramNotificationEmoji.fromPush(previewAllowed ? data.get("emoji_ids") : null);
+        Uri emojiPreview = WaysGramNotificationEmoji.cached(context, ids);
+        if (refresh && (emojiPreview == null || !hasActiveMessage(context, notificationId, stamp))) return;
+        if (emojiPreview != null) {
+            Person sender = new Person.Builder().setName(title).build();
+            Person self = new Person.Builder().setName("WaysGram").build();
+            NotificationCompat.MessagingStyle style = new NotificationCompat.MessagingStyle(self);
+            style.addMessage(new NotificationCompat.MessagingStyle.Message(
+                    body, message.getSentTime(), sender).setData("image/png", emojiPreview));
+            builder.setStyle(style);
+        }
+        Bundle extras = new Bundle();
+        extras.putString("waysgram_message_stamp", stamp);
+        builder.addExtras(extras).setOnlyAlertOnce(refresh);
         notify(context, notificationId, builder.build());
-        postSummary(context, groupKey, title, body, contentIntent, silent);
+        if (!refresh) {
+            postSummary(context, groupKey, title, body, contentIntent, silent);
+            if (emojiPreview == null) {
+                WaysGramNotificationEmoji.prepare(context, account, ids, () -> show(context, message, true));
+            }
+        }
+    }
+
+    private static boolean hasActiveMessage(Context context, int notificationId, String stamp) {
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return false;
+        for (StatusBarNotification active : manager.getActiveNotifications()) {
+            if (active.getId() == notificationId &&
+                    stamp.equals(active.getNotification().extras.getString("waysgram_message_stamp"))) return true;
+        }
+        return false;
     }
 
     /** Сводка группы: одна строка «WaysGram» вместо отдельных строк на каждый чат. */

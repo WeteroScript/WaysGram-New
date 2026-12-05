@@ -3712,7 +3712,9 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
             searchRow = -1;
         }
 
-        if (type == TYPE_SET_REPLY_ICON || type == TYPE_SET_REPLY_ICON_BOTTOM) {
+        final boolean backgroundPicker = type == TYPE_SET_REPLY_ICON || type == TYPE_SET_REPLY_ICON_BOTTOM;
+        final boolean onlyTextColor = backgroundPicker && !org.telegram.tgnet.WaysGramTransport.ENABLED;
+        if (backgroundPicker) {
             if (includeEmpty) {
                 totalCount++;
                 rowHashCodes.add(2L);
@@ -4020,7 +4022,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                 if (set == null || set.set == null) {
                     continue;
                 }
-                if ((type == TYPE_SET_REPLY_ICON || type == TYPE_SET_REPLY_ICON_BOTTOM) && !MessageObject.isTextColorSet(set)) {
+                if (onlyTextColor && !MessageObject.isTextColorSet(set)) {
                     continue;
                 }
                 if ((type == TYPE_EMOJI_STATUS_CHANNEL_TOP || type == TYPE_EMOJI_STATUS_CHANNEL) && !set.set.channel_emoji_status) {
@@ -4091,7 +4093,7 @@ public class SelectAnimatedEmojiDialog extends FrameLayout implements Notificati
                     continue;
                 }
 
-                if ((type == TYPE_SET_REPLY_ICON || type == TYPE_SET_REPLY_ICON_BOTTOM) && (documents.isEmpty() || !MessageObject.isTextColorEmoji(documents.get(0)))) {
+                if (onlyTextColor && (documents.isEmpty() || !MessageObject.isTextColorEmoji(documents.get(0)))) {
                     continue;
                 }
                 if ((type == TYPE_EMOJI_STATUS_CHANNEL_TOP || type == TYPE_EMOJI_STATUS_CHANNEL) && !set.channel_emoji_status) {

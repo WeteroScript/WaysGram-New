@@ -5519,7 +5519,23 @@ public class NotificationsController extends BaseController implements Notificat
                             }
                         }
                         if (!setPhoto) {
-                            messagingStyle.addMessage(message, ((long) messageObject.messageOwner.date) * 1000, person);
+                            Uri emojiPreview = null;
+                            if (preview[0] && !waitingForPasscode && !messageObject.isSecretMedia() &&
+                                    !messageObject.hasMediaSpoilers() &&
+                                    org.telegram.tgnet.WaysGramTransport.ENABLED) {
+                                java.util.List<Long> ids = org.telegram.messenger.waysgram.WaysGramNotificationEmoji.fromMessage(messageObject.messageOwner);
+                                Context context = ApplicationLoader.applicationContext;
+                                emojiPreview = org.telegram.messenger.waysgram.WaysGramNotificationEmoji.cached(context, ids);
+                                if (emojiPreview == null) {
+                                    org.telegram.messenger.waysgram.WaysGramNotificationEmoji.prepare(context,
+                                            currentAccount, ids, () -> notificationsQueue.postRunnable(
+                                                    () -> showOrUpdateNotification(false)));
+                                }
+                            }
+                            NotificationCompat.MessagingStyle.Message textMessage = new NotificationCompat.MessagingStyle.Message(
+                                    message, ((long) messageObject.messageOwner.date) * 1000, person);
+                            if (emojiPreview != null) textMessage.setData("image/png", emojiPreview);
+                            messagingStyle.addMessage(textMessage);
                         }
                         if (preview[0] && !waitingForPasscode && messageObject.isVoice()) {
                             List<NotificationCompat.MessagingStyle.Message> messages = messagingStyle.getMessages();

@@ -10180,6 +10180,9 @@ public class MediaDataController extends BaseController {
                     response.serializeToStream(data);
                     SharedPreferences.Editor editor = preferences.edit();
                     replyIconsDefault = (TLRPC.TL_emojiList) response;
+                    if (org.telegram.tgnet.WaysGramTransport.ENABLED) {
+                        getNotificationCenter().postNotificationName(NotificationCenter.stickersDidLoad, TYPE_EMOJIPACKS);
+                    }
                     editor.putString("replyicons",  Utilities.bytesToHex(data.toByteArray()));
                     editor.putLong("replyicons_last_check", System.currentTimeMillis());
 

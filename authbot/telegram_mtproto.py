@@ -361,6 +361,10 @@ class TelegramMTProtoGiftCatalog:
             raise HTTPException(404, "Это не набор эмодзи")
         return bytes(pack)
 
+    async def public_background_emojis(self) -> list[int]:
+        result = await self.client(functions.account.GetDefaultBackgroundEmojisRequest(hash=0))
+        return list(getattr(result, "document_id", None) or [])[:100]
+
     async def public_emoji_documents(self, ids: list[int]) -> list[Any]:
         docs = await self.client(functions.messages.GetCustomEmojiDocumentsRequest(ids))
         return [doc for doc in docs if isinstance(doc, types.Document) and doc.id in ids

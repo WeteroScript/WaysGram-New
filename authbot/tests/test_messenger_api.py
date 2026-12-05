@@ -4273,6 +4273,43 @@ def test_message_reactions_cover_direct_group_channel_access_and_limits(api_env)
 
     run(scenario())
 
+def test_profile_emoji_status_and_appearance_survive_reload(api_env) -> None:
+    path, _, _, app = api_env
+    add_account(api_env, 84911, "emoji_owner")
+    add_account(api_env, 84912, "emoji_viewer")
+    add_session(path, 84911, "emoji-owner")
+    add_session(path, 84912, "emoji-viewer")
+    status = 5832279504491381685
+    background = 5832279504491381686
+
+    async def scenario() -> None:
+        owner = {"Authorization": "Bearer emoji-owner"}
+        viewer = {"Authorization": "Bearer emoji-viewer"}
+        async with await client_for(app) as client:
+            response = await client.put("/api/me/appearance", headers=owner, json={
+                "emoji_status_id": status, "emoji_status_until": int(time.time()) + 600,
+                "profile_color_id": 7, "profile_background_emoji_id": background,
+            })
+            assert response.status_code == 200, response.text
+            mine = (await client.get("/api/me", headers=owner)).json()
+            other = (await client.get("/api/users/84911", headers=viewer)).json()
+            for item in (mine, other):
+                assert item["emoji_status_id"] == status
+                assert item["profile_background_emoji_id"] == background
+                assert item["profile_color_id"] == 7
+            assert (await client.put("/api/me/appearance", headers=owner,
+                                     json={"profile_background_emoji_id": 0})).status_code == 200
+            assert (await client.get("/api/me", headers=owner)).json()["emoji_status_id"] == status
+            assert (await client.put("/api/me/appearance", headers=owner,
+                                     json={"emoji_status_id": status, "emoji_status_until": 1})).status_code == 200
+            expired = (await client.get("/api/users/84911", headers=viewer)).json()
+            assert expired["emoji_status_id"] == 0
+            assert expired["profile_background_emoji_id"] == 0
+            assert expired["profile_color_id"] == 7
+
+    run(scenario())
+
+
 def test_profile_avatar_upload_set_remove_and_owner_isolation(api_env) -> None:
     path, _auth_store, _fake_bot, app = api_env
     add_account(api_env, 89501, "avatar_owner")

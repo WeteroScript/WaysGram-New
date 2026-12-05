@@ -312,11 +312,16 @@ public class WaysGramApi {
 
     /** Synchronous binary download (for example gift stickers). Must be called off the UI thread. */
     public static byte[] download(int account, String path) throws ApiException {
+        return download(account, path, 15000, 30000, Integer.MAX_VALUE);
+    }
+
+    public static byte[] download(int account, String path, int connectTimeout, int readTimeout, int maxBytes)
+            throws ApiException {
         HttpURLConnection connection = null;
         try {
             connection = openApiConnection(path);
-            connection.setConnectTimeout(15000);
-            connection.setReadTimeout(30000);
+            connection.setConnectTimeout(connectTimeout);
+            connection.setReadTimeout(readTimeout);
             connection.setRequestMethod("GET");
             connection.setRequestProperty("Accept-Encoding", "identity");
             String token = getToken(account);
@@ -333,6 +338,9 @@ public class WaysGramApi {
                 byte[] buf = new byte[16384];
                 int n;
                 while ((n = in.read(buf)) > 0) {
+                    if (out.size() > maxBytes - n) {
+                        throw new ApiException(413, "DOWNLOAD_TOO_LARGE");
+                    }
                     out.write(buf, 0, n);
                 }
                 int expected = connection.getContentLength();

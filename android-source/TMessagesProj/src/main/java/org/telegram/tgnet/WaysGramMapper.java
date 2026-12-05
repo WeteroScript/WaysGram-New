@@ -267,11 +267,44 @@ public class WaysGramMapper {
             user.status = new TLRPC.TL_userStatusRecently();
         }
         user.flags |= TLObject.FLAG_6;
-        if (json.has("worn_gift")) {
-            user.emoji_status = wornGiftStatus(json.optJSONObject("worn_gift"));
-            user.flags |= TLObject.FLAG_30;
+        JSONObject wornGift = json.optJSONObject("worn_gift");
+        int statusUntil = json.optInt("emoji_status_until");
+        long documentId = json.optLong("emoji_status_id");
+        if (wornGift != null) {
+            user.emoji_status = wornGiftStatus(wornGift);
+        } else if (documentId > 0 && (statusUntil == 0 || statusUntil > System.currentTimeMillis() / 1000L)) {
+            TLRPC.TL_emojiStatus status = new TLRPC.TL_emojiStatus();
+            status.document_id = documentId;
+            if (statusUntil > 0) {
+                status.flags |= 1;
+                status.until = statusUntil;
+            }
+            user.emoji_status = status;
+        } else if (json.has("worn_gift") || json.has("emoji_status_id")) {
+            user.emoji_status = new TLRPC.TL_emojiStatusEmpty();
         }
+        if (user.emoji_status != null) user.flags |= TLObject.FLAG_30;
+        user.color = appearanceColor(json, "color_id", "background_emoji_id");
+        user.profile_color = appearanceColor(json, "profile_color_id", "profile_background_emoji_id");
+        if (user.color != null) user.flags2 |= TLObject.FLAG_8;
+        if (user.profile_color != null) user.flags2 |= TLObject.FLAG_9;
         return user;
+    }
+
+    private static TLRPC.PeerColor appearanceColor(JSONObject json, String colorKey, String emojiKey) {
+        if (!json.has(colorKey) && !json.has(emojiKey)) return null;
+        TLRPC.TL_peerColor appearance = new TLRPC.TL_peerColor();
+        int color = json.optInt(colorKey, -1);
+        long emoji = json.optLong(emojiKey);
+        if (color >= 0) {
+            appearance.flags |= 1;
+            appearance.color = color;
+        }
+        if (emoji > 0) {
+            appearance.flags |= 2;
+            appearance.background_emoji_id = emoji;
+        }
+        return appearance;
     }
 
     public static TLRPC.EmojiStatus wornGiftStatus(JSONObject gift) {

@@ -886,6 +886,15 @@ async def init_messenger_storage(database_path: Path) -> None:
         await db.executescript(
             db_split.qualify_ddl(
             """
+            CREATE TABLE IF NOT EXISTS account_appearance (
+                telegram_id INTEGER PRIMARY KEY,
+                emoji_status_id INTEGER NOT NULL DEFAULT 0,
+                emoji_status_until INTEGER NOT NULL DEFAULT 0,
+                color_id INTEGER NOT NULL DEFAULT -1,
+                background_emoji_id INTEGER NOT NULL DEFAULT 0,
+                profile_color_id INTEGER NOT NULL DEFAULT -1,
+                profile_background_emoji_id INTEGER NOT NULL DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS api_sessions (
                 token_hash TEXT PRIMARY KEY,
                 telegram_id INTEGER NOT NULL,
@@ -3766,6 +3775,16 @@ def build_messenger_router(
             })
             return project_id, access_token
 
+    def push_emoji_fields(body: str, entities: list[dict[str, Any]]) -> dict[str, str]:
+        visible_units = len(body[:180].encode("utf-16-le")) // 2
+        document_ids = []
+        for entity in entities:
+            if entity.get("type") == "custom_emoji" and entity["offset"] + entity["length"] <= visible_units:
+                document_ids.append(str(entity["document_id"]))
+                if len(document_ids) == 6:
+                    break
+        return {"emoji_ids": ",".join(document_ids)} if document_ids else {}
+
     async def deliver_push_notifications(
         account_ids: list[int],
         title: str,
@@ -3841,7 +3860,7 @@ def build_messenger_router(
                     "notification": {"channel_id": "waysgram_messages"},
                 },
             }
-            if quiet or topic_push or discussion_push:
+            if quiet or topic_push or discussion_push or notification_data.get("emoji_ids"):
                 # Data-only delivery lets the client apply local group notification settings.
                 notification_message = {"data": notification_data, "android": {"priority": "NORMAL" if quiet else "HIGH"}}
             delivered = True
@@ -6516,6 +6535,7 @@ def build_messenger_router(
                     attrs = {}
                 if not (int(gift[1] or 0) > 0 or _has_collectible_traits(attrs)):
                     raise HTTPException(status_code=409, detail="Носить можно только коллекционный подарок")
+                await db.execute("UPDATE account_appearance SET emoji_status_id=0,emoji_status_until=0 WHERE telegram_id=?", (uid,))
                 await db.execute("UPDATE user_gifts SET profile_worn=0 WHERE owner_telegram_id=? AND profile_worn=1", (uid,))
             await db.execute("""UPDATE user_gifts SET profile_worn=?,
                 profile_hidden=CASE WHEN ? THEN 0 ELSE profile_hidden END WHERE id=?""", (int(worn), worn, gift[0]))
@@ -6773,6 +6793,71 @@ def build_messenger_router(
             await db.commit()
             return {"birthday": await profile_birthday(db, uid)}
 
+    async def account_appearance(db: Any, uid: int) -> dict[str, int]:
+        cur = await db.execute("""SELECT color_id,background_emoji_id,profile_color_id,
+                   profile_background_emoji_id,emoji_status_id,emoji_status_until
+            FROM account_appearance WHERE telegram_id=?""", (uid,))
+        row = await cur.fetchone()
+        fields = ("color_id", "background_emoji_id", "profile_color_id",
+                  "profile_background_emoji_id", "emoji_status_id", "emoji_status_until")
+        result = dict(zip(fields, row if row else (-1, 0, -1, 0, 0, 0)))
+        if 0 < result["emoji_status_until"] <= int(time.time()):
+            result.update(emoji_status_id=0, emoji_status_until=0)
+        return result
+
+    @router.put("/api/me/appearance")
+    async def set_account_appearance(payload: dict[str, Any],
+                                     authorization: str | None = Header(default=None)):
+        uid = int((await current_user(authorization))["telegram_id"])
+        color_fields = {"color_id", "profile_color_id"}
+        emoji_fields = {"emoji_status_id", "background_emoji_id", "profile_background_emoji_id"}
+        allowed = color_fields | emoji_fields | {"emoji_status_until", "collectible_gift_id"}
+        if not payload or payload.keys() - allowed:
+            raise HTTPException(400, "APPEARANCE_INVALID")
+        values = dict(payload)
+        collectible = values.pop("collectible_gift_id", 0)
+        if (type(collectible) is not int or not 0 <= collectible < 2**63 or
+                ("collectible_gift_id" in payload and (not collectible or set(payload) != {"collectible_gift_id"}))):
+            raise HTTPException(400, "APPEARANCE_INVALID")
+        for key, value in values.items():
+            low, high = (-1, 2**31 - 1) if key in color_fields else (0, 2**63 - 1)
+            if key == "emoji_status_until":
+                high = 2**31 - 1
+            if type(value) is not int or not low <= value <= high:
+                raise HTTPException(400, "APPEARANCE_INVALID")
+        if "emoji_status_until" in values and "emoji_status_id" not in values:
+            raise HTTPException(400, "APPEARANCE_INVALID")
+        if "emoji_status_id" in values:
+            values["emoji_status_until"] = values.get("emoji_status_until", 0) if values["emoji_status_id"] else 0
+        async with aiosqlite.connect(db_path()) as db:
+            await db.execute("BEGIN IMMEDIATE")
+            if collectible:
+                cur = await db.execute("""SELECT upgrade_level,attributes_json FROM user_gifts
+                    WHERE id=? AND owner_telegram_id=?""", (collectible, uid))
+                gift = await cur.fetchone()
+                if gift is None:
+                    raise HTTPException(404, "GIFT_NOT_FOUND")
+                try:
+                    traits = json.loads(gift[1] or "{}")
+                except (TypeError, ValueError):
+                    traits = {}
+                if not (int(gift[0] or 0) > 0 or _has_collectible_traits(traits)):
+                    raise HTTPException(409, "COLLECTIBLE_GIFT_REQUIRED")
+                values = {"emoji_status_id": 0, "emoji_status_until": 0}
+            if "emoji_status_id" in values:
+                await db.execute("UPDATE user_gifts SET profile_worn=0 WHERE owner_telegram_id=? AND profile_worn=1",
+                                 (uid,))
+            if collectible:
+                await db.execute("UPDATE user_gifts SET profile_worn=1,profile_hidden=0 WHERE id=?", (collectible,))
+            await db.execute("INSERT OR IGNORE INTO account_appearance(telegram_id) VALUES(?)", (uid,))
+            assignments = ", ".join(f"{key}=?" for key in values)
+            await db.execute(f"UPDATE account_appearance SET {assignments} WHERE telegram_id=?",
+                             (*values.values(), uid))
+            result = await account_appearance(db, uid)
+            result["worn_gift"] = await worn_gift_status(db, uid)
+            await db.commit()
+        return result
+
     @router.get("/api/me")
     async def get_me(authorization: str | None = Header(default=None)) -> dict[str, Any]:
         user = await current_user(authorization)
@@ -6791,6 +6876,7 @@ def build_messenger_router(
             result["display_gifts_button"] = (await global_privacy_settings(db, int(user["telegram_id"])))["display_gifts_button"]
             result["birthday"] = await profile_birthday(db, int(user["telegram_id"]))
             result["personal_channel"] = await profile_channel(db, int(user["telegram_id"]), int(user["telegram_id"]))
+            result.update(await account_appearance(db, int(user["telegram_id"])))
             result["worn_gift"] = await worn_gift_status(db, int(user["telegram_id"]))
             result["profile_gift_pattern"] = None if result["worn_gift"] else await worn_gift_status(
                 db, int(user["telegram_id"]), pinned=True,
@@ -8016,6 +8102,7 @@ def build_messenger_router(
             pinned_pattern = None if status else await worn_gift_status(db, user_id, pinned=True)
             rating = await profile_rating(db, user_id, now=int(time.time()), include_pending=viewer_id == user_id)
             profile = (await avatar_visible_rows(db, [row], viewer_id))[0]
+            profile.update(await account_appearance(db, user_id))
             profile["display_gifts_button"] = (await global_privacy_settings(db, user_id))["display_gifts_button"]
             profile["usernames"] = await fragment_market.owned_usernames(
                 db, user_id, str(row["username"] or "")
@@ -9078,6 +9165,12 @@ def build_messenger_router(
         if not re.fullmatch(r"[a-zA-Z0-9_]{1,64}", name):
             raise HTTPException(400, "Некорректное имя набора")
         return Response(await emoji_provider().public_emoji_pack(name), media_type="application/octet-stream")
+
+    @router.get("/api/telegram/background-emojis")
+    async def telegram_background_emojis(authorization: str | None = Header(default=None)):
+        await current_user(authorization)
+        ids = await emoji_provider().public_background_emojis()
+        return {"document_ids": [str(value) for value in ids]}
 
     @router.get("/api/telegram/custom-emoji")
     async def telegram_custom_emoji(ids: str = Query(max_length=2100), authorization: str | None = Header(default=None)):
@@ -14156,7 +14249,8 @@ def build_messenger_router(
             channel_recipients,
             sender_push_title(user, "Новая публикация"),
             body,
-            {"scope": "channel", "chat_id": str(channel_id), "message_id": str(message_id), "silent": "1" if silent else "0"},
+            {"scope": "channel", "chat_id": str(channel_id), "message_id": str(message_id),
+                     "silent": "1" if silent else "0", **push_emoji_fields(body, entities)},
         )
         await notify_discussion_group(channel_id, message_id, uid)
         return result
@@ -15560,7 +15654,8 @@ def build_messenger_router(
             if recipient_id != uid and not silent:
                 queued_push = await enqueue_push(
                     db, uid, recipient_id, sender_push_title(user),
-                    body, {"scope": "dm", "chat_id": str(uid), "message_id": str(message_id), "silent": "1" if silent else "0"}, now,
+                    body, {"scope": "dm", "chat_id": str(uid), "message_id": str(message_id),
+                     "silent": "1" if silent else "0", **push_emoji_fields(body, entities)}, now,
                 )
             await db.commit()
         for waiter in dm_event_waiters.get(recipient_id, ()):
@@ -19443,6 +19538,8 @@ def build_messenger_router(
                     GROUP BY peer_id
                 )
                 SELECT peer.telegram_id AS id,peer.username,peer.display_name,peer.avatar_media_id,
+                       COALESCE(style.emoji_status_id,0) AS emoji_status_id,
+                       COALESCE(style.emoji_status_until,0) AS emoji_status_until,
                        message.body AS last_message,message.created_at,
                        message.id AS last_message_id,
                        message.sender_telegram_id AS last_sender_id,
@@ -19462,6 +19559,7 @@ def build_messenger_router(
                                                 AND rm.peer_id=peer.telegram_id),0)) AS unread_count
                 FROM recent
                 JOIN accounts AS peer ON peer.telegram_id=recent.peer_id
+                LEFT JOIN account_appearance style ON style.telegram_id=peer.telegram_id
                 JOIN messages AS message ON message.id=recent.last_message_id
                 ORDER BY message.id DESC LIMIT 100""",
                 (uid, uid, uid, uid, uid, uid, uid, uid, uid),
@@ -22005,7 +22103,8 @@ def build_messenger_router(
             group_recipients,
             identity_title or sender_push_title(user),
             body,
-            {"scope": "group", "chat_id": str(group_id), "message_id": str(message_id), "silent": "1" if silent else "0"},
+            {"scope": "group", "chat_id": str(group_id), "message_id": str(message_id),
+                     "silent": "1" if silent else "0", **push_emoji_fields(body, entities)},
         )
         return result
 

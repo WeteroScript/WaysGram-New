@@ -864,7 +864,14 @@ public class ChatActionCell extends BaseCell implements DownloadController.FileD
         } else if (messageObject.type == MessageObject.TYPE_GIFT_THEME_UPDATE || messageObject.type == MessageObject.TYPE_GIFT_OFFER || messageObject.type == MessageObject.TYPE_GIFT_STARS || messageObject.type == MessageObject.TYPE_GIFT_PREMIUM || messageObject.type == MessageObject.TYPE_GIFT_PREMIUM_CHANNEL || messageObject.type == MessageObject.TYPE_SHARING_OFFER) {
             imageReceiver.setRoundRadius(0);
 
-            if (USE_PREMIUM_GIFT_LOCAL_STICKER) {
+            if (org.telegram.tgnet.WaysGramTransport.ENABLED &&
+                    messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGiftStars) {
+                giftSticker = null;
+                giftEffectAnimation = null;
+                imageReceiver.setDelegate(null);
+                imageReceiver.setAllowStartLottieAnimation(false);
+                imageReceiver.setImageBitmap(getContext().getDrawable(R.drawable.star_reaction));
+            } else if (USE_PREMIUM_GIFT_LOCAL_STICKER) {
                 forceWasUnread = messageObject.wasUnread;
                 imageReceiver.setAllowStartLottieAnimation(false);
                 imageReceiver.setDelegate(giftStickerDelegate);

@@ -868,6 +868,42 @@ public class WaysGramTransport {
             return WaysGramProfile.privacy(account, selfId, WaysGramProfile.privacySetting(privacy.key), privacy.rules);
         } else if (request instanceof TL_account.updateBirthday) {
             return WaysGramProfile.updateBirthday(account, ((TL_account.updateBirthday) request).birthday);
+        } else if (request instanceof TL_account.updateEmojiStatus) {
+            TLRPC.EmojiStatus status = ((TL_account.updateEmojiStatus) request).emoji_status;
+            JSONObject fields;
+            if (status instanceof TLRPC.TL_inputEmojiStatusCollectible) {
+                fields = WaysGramChats.settings("collectible_gift_id",
+                        ((TLRPC.TL_inputEmojiStatusCollectible) status).collectible_id);
+            } else if (status instanceof TLRPC.TL_emojiStatus) {
+                TLRPC.TL_emojiStatus emoji = (TLRPC.TL_emojiStatus) status;
+                fields = WaysGramChats.settings("emoji_status_id", emoji.document_id,
+                        "emoji_status_until", (emoji.flags & 1) != 0 ? emoji.until : 0);
+            } else if (status instanceof TLRPC.TL_emojiStatusEmpty) {
+                fields = WaysGramChats.settings("emoji_status_id", 0);
+            } else {
+                throw new WaysGramApi.ApiException(400, "EMOJI_STATUS_INVALID");
+            }
+            WaysGramApi.put(account, "/api/me/appearance", fields);
+            return new TLRPC.TL_boolTrue();
+        } else if (request instanceof TL_account.updateColor) {
+            TL_account.updateColor update = (TL_account.updateColor) request;
+            if (update.color != null && !(update.color instanceof TLRPC.TL_peerColor)) {
+                throw new WaysGramApi.ApiException(400, "PROFILE_COLOR_INVALID");
+            }
+            int color = update.color != null && (update.color.flags & 1) != 0 ? update.color.color : -1;
+            long emoji = update.color != null && (update.color.flags & 2) != 0 ? update.color.background_emoji_id : 0;
+            WaysGramApi.put(account, "/api/me/appearance", WaysGramChats.settings(
+                    update.for_profile ? "profile_color_id" : "color_id", color,
+                    update.for_profile ? "profile_background_emoji_id" : "background_emoji_id", emoji));
+            return new TLRPC.TL_boolTrue();
+        } else if (request instanceof TL_account.getDefaultBackgroundEmojis) {
+            TLRPC.TL_emojiList result = new TLRPC.TL_emojiList();
+            JSONArray ids = WaysGramApi.get(account, "/api/telegram/background-emojis").optJSONArray("document_ids");
+            for (int i = 0; ids != null && i < ids.length(); i++) {
+                long id = ids.optLong(i);
+                if (id > 0) result.document_id.add(id);
+            }
+            return result;
         } else if (request instanceof TL_account.updateProfile) {
             return WaysGramProfile.updateProfile(account, (TL_account.updateProfile) request, selfId);
         } else if (request instanceof TL_account.updateUsername) {
