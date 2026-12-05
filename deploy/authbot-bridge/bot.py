@@ -274,7 +274,7 @@ def resolve_entry(repo: str, ref: str, subdir: str, pinned: str, mode: str, toke
         return os.path.join(ensure_source(repo, ref, subdir, pinned, mode, token, home), ENTRY_NAME)
     except Exception as error:  # noqa: BLE001
         log(f"remote pull failed ({type(error).__name__}: {error})")
-        if mode in ("api", "archive"):
+        if pinned or mode in ("api", "archive"):
             raise
     cached = latest_cached(home, subdir)
     if cached:

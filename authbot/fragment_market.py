@@ -21,6 +21,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
 import logging
 import os
@@ -1585,8 +1587,26 @@ async def credit_deposit(db: Any, memo: str, tx_hash: str, amount_nanoton: str,
     if not await _account_exists(db, telegram_id):
         raise MarketError(404, "ACCOUNT_NOT_FOUND", "Аккаунт не найден")
     digest = str(tx_hash or "").strip()
-    if len(digest) < 16 or len(digest) > 128 or not re.fullmatch(r"[A-Za-z0-9_:-]+", digest):
-        raise MarketError(400, "TON_TX_INVALID", "Некорректный хеш перевода")
+    try:
+        if not 16 <= len(digest) <= 128:
+            raise ValueError
+        if re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+            binary_digest = bytes.fromhex(digest)
+        else:
+            binary_digest = base64.b64decode(digest + "=" * (-len(digest) % 4), altchars=b"-_", validate=True)
+        if len(binary_digest) != 32:
+            raise ValueError
+    except (binascii.Error, ValueError) as exc:
+        raise MarketError(400, "TON_TX_INVALID", "Некорректный хеш перевода") from exc
+    normalized = binary_digest.hex()
+    standard = base64.b64encode(binary_digest).decode("ascii")
+    urlsafe = base64.urlsafe_b64encode(binary_digest).decode("ascii")
+    cur = await db.execute("SELECT 1 FROM ton_deposits WHERE tx_hash IN (?,?,?,?,?,?,?) LIMIT 1",
+                           (digest, normalized, normalized.upper(), standard, standard.rstrip("="),
+                            urlsafe, urlsafe.rstrip("=")))
+    if await cur.fetchone():
+        raise MarketError(409, "TON_DEPOSIT_DUPLICATE", "Этот перевод уже зачислен")
+    digest = normalized
     try:
         nanoton = int(str(amount_nanoton).strip())
     except (TypeError, ValueError) as exc:
@@ -1646,7 +1666,6 @@ async def request_payout(db: Any, telegram_id: int, stars: int, address: str,
         (int(telegram_id), destination, str(nanoton), amount, str(rate), stamp, stamp),
     )
     payout_id = int(cur.lastrowid)
-    await db.commit()
     return {
         "status": "pending",
         "payout_id": payout_id,
@@ -1677,6 +1696,7 @@ def register_routes(
     idempotency_store: Any = None,
     sale_notification: Any = None,
     notification_wakeup: Any = None,
+    authorize_withdrawal: Any = None,
 ) -> None:
     """Регистрирует REST-методы рынка на уже собранном роутере."""
 
@@ -1957,23 +1977,30 @@ def register_routes(
     async def withdraw_ton(
         payload: dict[str, Any],
         authorization: str | None = Header(default=None),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ) -> dict[str, Any]:
         user = await viewer(authorization)
         uid = int(user["telegram_id"])
+        if os.getenv("WAYSGRAM_TON_WITHDRAWALS", "").strip() != "1":
+            _raise(MarketError(403, "TON_WITHDRAW_DISABLED", "Вывод в TON временно отключён"))
         amount = payload.get("stars")
         address = payload.get("address")
         if type(amount) is not int or not isinstance(address, str):
             raise HTTPException(400, detail={"code": "TON_WITHDRAW_INVALID", "message": "Нужны звёзды и адрес"})
+        if not idempotency_key or not idempotency_descriptor or not idempotency_lookup or not idempotency_store:
+            raise HTTPException(400, detail="IDEMPOTENCY_KEY_REQUIRED")
+        if authorize_withdrawal is None:
+            raise HTTPException(503, detail="TON_WITHDRAW_DISABLED")
         async with aiosqlite.connect(db_path()) as db:
-            await db.execute("BEGIN IMMEDIATE")
-            try:
-                result = await request_payout(db, uid, amount, address)
-            except MarketError as error:
-                await db.rollback()
-                _raise(error)
-                raise
-            await db.commit()
-        return result
+            await authorize_withdrawal(db, uid, payload.get("password"))
+
+        async def create_payout(db: Any, telegram_id: int, now: int):
+            return await request_payout(db, telegram_id, amount, address, now)
+
+        return await _idempotent_mutation(
+            "ton_withdraw", "/api/me/ton-withdraw", {"stars": amount, "address": address.strip()},
+            idempotency_key, create_payout, uid,
+        )
 
     @router.post("/api/internal/ton/deposits")
     async def ton_deposit_webhook(
@@ -1988,6 +2015,9 @@ def register_routes(
         if not hmac.compare_digest(provided, secret):
             raise HTTPException(403, detail={"code": "TON_SECRET_INVALID",
                                              "message": "Неверный секрет вотчера"})
+        seqno = payload.get("mc_block_seqno")
+        if type(seqno) is not int or seqno <= 0:
+            raise HTTPException(400, detail={"code": "TON_DEPOSIT_UNCONFIRMED"})
         memo = payload.get("memo")
         tx_hash = payload.get("tx_hash")
         amount = payload.get("amount_nanoton")

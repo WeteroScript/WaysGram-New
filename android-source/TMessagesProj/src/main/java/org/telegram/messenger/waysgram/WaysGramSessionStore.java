@@ -44,6 +44,8 @@ public final class WaysGramSessionStore implements WaysGramGiftCatalogClient.Ses
     private static final String MIGRATION_PREFS_NAME = "waysgram_session_migration";
     private static final String NATIVE_PREFS_NAME = "waysgram_session";
     private static final String NATIVE_TOKEN_PREFIX = "token_";
+    private static final String NATIVE_ENCRYPTED_PREFIX = "encrypted_token_";
+    private static final Map<Integer, String> NATIVE_TOKENS = new HashMap<>();
     private static final String NATIVE_EXPIRES_PREFIX = "expires_";
     private static final String PREF_SHARED_SESSIONS_DROPPED = "shared_sessions_dropped_v2";
     private static final String KEY_ALIAS = "org.telegram.messenger.WaysGramSession.v1";
@@ -182,34 +184,60 @@ public final class WaysGramSessionStore implements WaysGramGiftCatalogClient.Ses
         return storedToken == null || storedToken.trim().isEmpty() ? null : storedToken.trim();
     }
 
-    /** WaysGram token written by the application sign-in flow for this account slot. */
     private String readNativeToken() {
-        if (appContext == null) {
+        long expiresAt = nativePreferences(appContext).getLong(NATIVE_EXPIRES_PREFIX + telegramAccount, 0L);
+        if (expiresAt > 0 && expiresAt < System.currentTimeMillis() / 1000L) {
             return null;
         }
-        try {
-            SharedPreferences nativePreferences = appContext.getSharedPreferences(
-                    NATIVE_PREFS_NAME, Context.MODE_PRIVATE
-            );
-            String token = nativePreferences.getString(
-                    NATIVE_TOKEN_PREFIX + telegramAccount, null
-            );
-            long expiresAt = nativePreferences.getLong(
-                    NATIVE_EXPIRES_PREFIX + telegramAccount, 0L
-            );
-            if (token == null || token.trim().isEmpty()) {
-                return null;
-            }
-            if (expiresAt > 0 && expiresAt < System.currentTimeMillis() / 1000L) {
-                // An expired sign-in token is useless; let the caller report the
-                // inventory error instead of opening a second login screen.
-                return null;
-            }
-            return token;
-        } catch (RuntimeException exception) {
-            Log.e(TAG, "Unable to read the WaysGram sign-in token", exception);
-            return null;
+        return readNativeToken(appContext, telegramAccount);
+    }
+
+    private static SharedPreferences nativePreferences(Context context) {
+        return context.getSharedPreferences(NATIVE_PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static synchronized String readNativeToken(Context context, int account) {
+        if (NATIVE_TOKENS.containsKey(account)) {
+            return NATIVE_TOKENS.get(account);
         }
+        SharedPreferences prefs = nativePreferences(context);
+        String encrypted = prefs.getString(NATIVE_ENCRYPTED_PREFIX + account, null);
+        if (encrypted != null) {
+            try {
+                String token = decrypt(encrypted);
+                NATIVE_TOKENS.put(account, token);
+                return token;
+            } catch (GeneralSecurityException | RuntimeException exception) {
+                Log.w(TAG, "Unable to decrypt sign-in session");
+                return null;
+            }
+        }
+        String legacy = prefs.getString(NATIVE_TOKEN_PREFIX + account, null);
+        if (legacy != null) {
+            writeNativeToken(context, account, legacy, prefs.getLong(NATIVE_EXPIRES_PREFIX + account, 0));
+        }
+        return legacy;
+    }
+
+    public static synchronized void writeNativeToken(Context context, int account, String token, long expiresAt) {
+        SharedPreferences.Editor editor = nativePreferences(context).edit()
+                .remove(NATIVE_TOKEN_PREFIX + account);
+        if (token == null) {
+            NATIVE_TOKENS.remove(account);
+            editor.remove(NATIVE_ENCRYPTED_PREFIX + account).remove(NATIVE_EXPIRES_PREFIX + account);
+        } else {
+            editor.putLong(NATIVE_EXPIRES_PREFIX + account, expiresAt);
+            if (!token.equals(NATIVE_TOKENS.get(account))) {
+                try {
+                    editor.putString(NATIVE_ENCRYPTED_PREFIX + account, encrypt(token));
+                } catch (GeneralSecurityException | RuntimeException exception) {
+                    Log.w(TAG, "Keystore unavailable; sign-in token will be kept in memory");
+                    editor.remove(NATIVE_ENCRYPTED_PREFIX + account);
+                }
+            }
+            NATIVE_TOKENS.put(account, token);
+        }
+        editor.apply();
     }
 
     private String decryptPreference(String key) {
@@ -241,7 +269,7 @@ public final class WaysGramSessionStore implements WaysGramGiftCatalogClient.Ses
         }
     }
 
-    private String encrypt(String value) throws GeneralSecurityException {
+    private static String encrypt(String value) throws GeneralSecurityException {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
         byte[] iv = cipher.getIV();
@@ -253,7 +281,7 @@ public final class WaysGramSessionStore implements WaysGramGiftCatalogClient.Ses
         return Base64.encodeToString(buffer.array(), Base64.NO_WRAP);
     }
 
-    private String decrypt(String value) throws GeneralSecurityException {
+    private static String decrypt(String value) throws GeneralSecurityException {
         byte[] encoded = Base64.decode(value, Base64.NO_WRAP);
         if (encoded.length < 2) {
             throw new GeneralSecurityException("Invalid encrypted session record");
@@ -272,7 +300,7 @@ public final class WaysGramSessionStore implements WaysGramGiftCatalogClient.Ses
         return new String(cipher.doFinal(encrypted), StandardCharsets.UTF_8);
     }
 
-    private SecretKey getOrCreateKey() throws GeneralSecurityException {
+    private static synchronized SecretKey getOrCreateKey() throws GeneralSecurityException {
         try {
             KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
             keyStore.load(null);

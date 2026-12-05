@@ -61,7 +61,7 @@ final class WaysGramFragmentActivity extends BaseFragment {
 
     private String pageUrl() {
         String base = BuildVars.WAYSGRAM_API_BASE_URL;
-        if (TextUtils.isEmpty(base)) {
+        if (TextUtils.isEmpty(base) || !base.startsWith("https://")) {
             return "";
         }
         return (base.endsWith("/") ? base.substring(0, base.length() - 1) : base) + "/fragment";
@@ -108,7 +108,12 @@ final class WaysGramFragmentActivity extends BaseFragment {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 // Страница рынка самодостаточна: любые внешние переходы гасим.
                 String url = request.getUrl() == null ? "" : request.getUrl().toString();
-                return !url.startsWith(pageUrl());
+                return !request.isForMainFrame() || !url.equals(pageUrl());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return !pageUrl().equals(url);
             }
 
             @Override

@@ -34,8 +34,8 @@ You will require Android Studio 2025.1.4, Android NDK 27.2.12479018 and Android 
    ```bash
    git submodule init && git submodule update --init --recursive --depth=1
    ```
-2. Copy your release.keystore into TMessagesProj/config
-3. Fill out RELEASE_KEY_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_STORE_PASSWORD in gradle.properties to access your  release.keystore
+2. Keep the release PKCS12 keystore outside the source tree. Set `WAYSGRAM_RELEASE_KEYSTORE` to its path for a local release build.
+3. Set `WAYSGRAM_RELEASE_KEY_ALIAS`, `WAYSGRAM_RELEASE_KEY_PASSWORD`, and `WAYSGRAM_RELEASE_STORE_PASSWORD` in the environment. CI takes the keystore bytes from the `WAYSGRAM_RELEASE_KEYSTORE_B64` secret and validates the certificate against the `WAYSGRAM_RELEASE_CERT_SHA256` repository variable. In a public repository, the workflow encrypts the APK artifact with `WAYSGRAM_APK_ARTIFACT_PASSPHRASE`. Authorized recipients can decrypt the workflow artifact with `gpg --output app.apk --decrypt app.apk.gpg`. Use a new signing key, since the previous key remains in repository history.
 4.  Go to https://console.firebase.google.com/, create two android apps with application IDs org.telegram.messenger and org.telegram.messenger.beta, turn on firebase messaging and download google-services.json, which should be copied to the same folder as TMessagesProj.
 5. Open the project in the Studio (note that it should be opened, NOT imported).
 6. Fill out values in TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java – there’s a link for each of the variables showing where and which data to obtain.

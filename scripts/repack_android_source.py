@@ -16,7 +16,7 @@ APK, поэтому любая правка клиентского кода до
 `--add <путь в архиве>=<локальный файл>` (добавляет запись, которой в архиве ещё нет):
 
     python3 scripts/repack_android_source.py \\
-        --set WaysGram-Android/TMessagesProj/config/release.keystore=/tmp/release.keystore
+        --set WaysGram-Android/TMessagesProj/libs/example.aar=/tmp/example.aar
 
 Удалить запись (например, экран, который заменили другим):
 
@@ -126,6 +126,20 @@ def repack(entries: list[str], extra: dict[str, bytes], added: dict[str, bytes] 
         if entry in replacements:
             sys.exit(f"Запись нельзя одновременно обновить и удалить: {entry}")
     removed_set = set(removed)
+
+    signing_file = "WaysGram-Android/TMessagesProj/config/release.keystore"
+    if signing_file not in removed_set and (signing_file in names or signing_file in replacements):
+        sys.exit("Хранилище ключа подписи должно находиться вне архива Android")
+    gradle_properties = "WaysGram-Android/gradle.properties"
+    properties = replacements.get(gradle_properties)
+    if properties is None and gradle_properties in names and gradle_properties not in removed_set:
+        properties = source.read(gradle_properties)
+    if properties and any(
+        line.partition(b"=")[0].strip() in {
+            b"RELEASE_STORE_PASSWORD", b"RELEASE_KEY_ALIAS", b"RELEASE_KEY_PASSWORD"
+        } for line in properties.splitlines()
+    ):
+        sys.exit("Параметры подписи должны передаваться через окружение, а не gradle.properties")
 
     crc_before = {info.filename: info.CRC for info in source.infolist()
                   if info.filename not in replacements and info.filename not in removed_set}

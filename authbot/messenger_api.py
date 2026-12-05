@@ -45,6 +45,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 
 SESSION_TTL = 60 * 60 * 24 * 30
 SESSION_REFRESH_GRACE = 60 * 60 * 24 * 7
+SESSION_MAX_AGE = 60 * 60 * 24 * 90
 DM_MESSAGES_PER_MINUTE = 30
 CHANNEL_POSTS_PER_MINUTE = 20
 # Keep the channel's internal Stars account outside the group-id range, matching
@@ -1005,6 +1006,13 @@ async def init_messenger_storage(database_path: Path) -> None:
                 ON api_login_request_log(phone, created_at);
             CREATE INDEX IF NOT EXISTS idx_api_login_ip_time
                 ON api_login_request_log(ip, created_at);
+            CREATE TABLE IF NOT EXISTS api_login_verify_log (
+                ip TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_api_verify_ip_time
+                ON api_login_verify_log(ip, created_at);
+            CREATE INDEX IF NOT EXISTS idx_api_verify_time ON api_login_verify_log(created_at);
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 sender_telegram_id INTEGER NOT NULL,
@@ -4169,8 +4177,8 @@ def build_messenger_router(
             cur = await db.execute(
                 """SELECT a.* FROM api_sessions s
                    JOIN accounts a ON a.telegram_id=s.telegram_id
-                   WHERE s.token_hash=? AND s.expires_at>?""",
-                (_token_hash(token), now),
+                   WHERE s.token_hash=? AND s.expires_at>? AND s.created_at>?""",
+                (_token_hash(token), now, now - SESSION_MAX_AGE),
             )
             row = await cur.fetchone()
             if row is None:
@@ -4972,6 +4980,8 @@ def build_messenger_router(
                 ) OR EXISTS(
                     SELECT 1 FROM group_messages gm JOIN group_members member ON member.group_id=gm.group_id
                     WHERE gm.media_id=a.id AND member.telegram_id=?
+                         AND (member.role != 'member' OR gm.created_at >= member.joined_at OR NOT EXISTS(
+                            SELECT 1 FROM chat_groups g WHERE g.id=gm.group_id AND g.pre_history_hidden=1))
                 ) OR EXISTS(
                     SELECT 1 FROM channel_messages cm JOIN channels c ON c.id=cm.channel_id
                     WHERE cm.media_id=a.id AND NOT EXISTS(SELECT 1 FROM channel_bans cb WHERE cb.channel_id=c.id AND cb.telegram_id=? AND (cb.until_date=0 OR cb.until_date>CAST(strftime('%s','now') AS INTEGER))) AND (c.is_public=1 OR c.owner_telegram_id=?
@@ -5422,6 +5432,8 @@ def build_messenger_router(
                     """SELECT 1 FROM group_messages gm
                        JOIN group_members member ON member.group_id=gm.group_id
                        WHERE gm.media_id=? AND member.telegram_id=?
+                         AND (member.role != 'member' OR gm.created_at >= member.joined_at OR NOT EXISTS(
+                            SELECT 1 FROM chat_groups g WHERE g.id=gm.group_id AND g.pre_history_hidden=1))
                          AND (gm.topic_id IS NULL OR EXISTS(SELECT 1 FROM group_topics t
                              WHERE t.id=gm.topic_id AND t.group_id=gm.group_id AND t.deleted_at IS NULL)) LIMIT 1""",
                     (media_id, uid),
@@ -5466,6 +5478,8 @@ def build_messenger_router(
                        WHERE json_valid(video.media_metadata)
                          AND json_extract(video.media_metadata,'$.video_cover_media_id')=?
                          AND member.telegram_id=?
+                         AND (member.role != 'member' OR gm.created_at >= member.joined_at OR NOT EXISTS(
+                            SELECT 1 FROM chat_groups g WHERE g.id=gm.group_id AND g.pre_history_hidden=1))
                          AND (gm.topic_id IS NULL OR EXISTS(SELECT 1 FROM group_topics t
                              WHERE t.id=gm.topic_id AND t.group_id=gm.group_id AND t.deleted_at IS NULL)) LIMIT 1""",
                     (media_id, uid),
@@ -6025,14 +6039,6 @@ def build_messenger_router(
                 detail="Номер должен быть в формате +код страны и 7–14 цифр, либо секретный номер: "
                        "+0, +111, +333, +666, +999 (можно с цифрами после префикса, например +0 000 0000)",
             )
-        owner = await auth_store.resolve_number(phone)
-        if not owner:
-            raise HTTPException(status_code=404, detail="Номер не закреплён за аккаунтом")
-        if not owner.get("verified"):
-            raise HTTPException(status_code=403, detail="Сначала пройдите проверку в AuthWaysGram_bot")
-        telegram_id = int(owner["telegram_id"])
-        if await account_is_banned(telegram_id):
-            raise HTTPException(status_code=403, detail="Аккаунт заблокирован")
         bot = bot_provider()
         if bot is None:
             raise HTTPException(status_code=503, detail="Telegram-бот ещё не запущен")
@@ -6055,17 +6061,18 @@ def build_messenger_router(
             if phone_count >= 5 or ip_count >= LOGIN_REQUESTS_PER_IP_PER_HOUR:
                 await db.rollback()
                 raise HTTPException(status_code=429, detail="Превышен часовой лимит запросов кода")
-            await db.commit()
-
-        code = f"{secrets.randbelow(1_000_000):06d}"
-        if not await auth_store.save_code(phone, code, 300):
-            raise HTTPException(status_code=429, detail="Повторный запрос кода доступен через 30 секунд")
-        async with aiosqlite.connect(db_path()) as db:
             await db.execute(
                 "INSERT INTO api_login_request_log(phone,ip,created_at) VALUES(?,?,?)",
                 (phone, ip, now),
             )
             await db.commit()
+
+        owner = await auth_store.resolve_number(phone)
+        if not owner or not owner.get("verified") or await account_is_banned(int(owner["telegram_id"])):
+            return login_code_requested()
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        if not await auth_store.save_code(phone, code, 300, expected_owner=int(owner["owner_telegram_id"])):
+            return login_code_requested()
         try:
             language = str(owner.get("language") or "en")
             text = (
@@ -6076,6 +6083,9 @@ def build_messenger_router(
             await bot.send_message(chat_id=int(owner["chat_id"]), text=text)
         except Exception as exc:
             raise HTTPException(status_code=502, detail="Не удалось отправить уведомление через Telegram-бота") from exc
+        return login_code_requested()
+
+    def login_code_requested() -> dict[str, str]:
         return {
             "status": "sent",
             "brand": "WaysGram",
@@ -6263,25 +6273,36 @@ def build_messenger_router(
         return {"enabled": salt is not None}
 
     @router.post("/api/auth/verify-code")
-    async def verify_login_code(payload: dict[str, Any]) -> dict[str, Any]:
+    async def verify_login_code(payload: dict[str, Any], request: Request) -> dict[str, Any]:
         phone = normalize_number(payload.get("phone", payload.get("number", "")))
         code = str(payload.get("code", "")).strip()
         if not is_virtual_number(phone) or not re.fullmatch(r"[0-9]{6}", code):
             raise HTTPException(status_code=400, detail="Проверьте виртуальный номер и шестизначный код")
-        owner = await auth_store.resolve_number(phone)
-        if not owner or not owner.get("verified"):
-            raise HTTPException(status_code=401, detail="Номер не подтверждён")
-        telegram_id = int(owner["telegram_id"])
-        if await account_is_banned(telegram_id):
-            raise HTTPException(status_code=403, detail="Аккаунт заблокирован")
-        if not await auth_store.verify_code(phone, code):
-            raise HTTPException(status_code=401, detail="Неверный, истёкший или уже использованный код")
-
+        ip = request.client.host if request.client else "unknown"
         async with aiosqlite.connect(db_path()) as db:
             db.row_factory = aiosqlite.Row
             await db.execute("BEGIN IMMEDIATE")
             now = int(time.time())
-            await require_login_number(db, telegram_id, phone)
+            await db.execute("DELETE FROM api_login_verify_log WHERE created_at<=?", (now - 3600,))
+            cur = await db.execute("SELECT COUNT(*) FROM api_login_verify_log WHERE ip=?", (ip,))
+            if (await cur.fetchone())[0] >= LOGIN_REQUESTS_PER_IP_PER_HOUR:
+                await db.commit()
+                raise HTTPException(429, "Превышен часовой лимит попыток входа")
+            await db.execute("INSERT INTO api_login_verify_log VALUES(?,?)", (ip, now))
+            cur = await db.execute("SELECT telegram_id FROM numbers WHERE number=?", (phone,))
+            owner = await cur.fetchone()
+            if owner is None:
+                await db.commit()
+                raise HTTPException(401, "Неверный, истёкший или уже использованный код")
+            telegram_id = int(owner[0])
+            try:
+                await require_login_number(db, telegram_id, phone)
+            except HTTPException:
+                await db.commit()
+                raise HTTPException(401, "Неверный, истёкший или уже использованный код") from None
+            if not await auth_store.verify_code_in_transaction(db, phone, code):
+                await db.commit()
+                raise HTTPException(status_code=401, detail="Неверный, истёкший или уже использованный код")
             if await cloud_password_row(db, telegram_id):
                 challenge = secrets.token_urlsafe(32)
                 await db.execute("DELETE FROM api_password_challenges WHERE expires_at<=?", (now,))
@@ -6358,11 +6379,12 @@ def build_messenger_router(
         expires_at = now + SESSION_TTL
         async with aiosqlite.connect(db_path()) as db:
             db.row_factory = aiosqlite.Row
+            await db.execute("BEGIN IMMEDIATE")
             cur = await db.execute(
-                """SELECT a.* FROM api_sessions s
+                """SELECT a.*,s.created_at AS session_created_at FROM api_sessions s
                    JOIN accounts a ON a.telegram_id=s.telegram_id
-                   WHERE s.token_hash=? AND s.expires_at>?""",
-                (token_hash, now - SESSION_REFRESH_GRACE),
+                   WHERE s.token_hash=? AND s.expires_at>? AND s.created_at>?""",
+                (token_hash, now - SESSION_REFRESH_GRACE, now - SESSION_MAX_AGE),
             )
             row = await cur.fetchone()
             if row is None:
@@ -6376,6 +6398,7 @@ def build_messenger_router(
             if user["is_banned"]:
                 raise HTTPException(status_code=403, detail="Аккаунт заблокирован")
 
+            expires_at = min(expires_at, int(user["session_created_at"]) + SESSION_MAX_AGE)
             cur = await db.execute(
                 "UPDATE api_sessions SET expires_at=? WHERE token_hash=? AND expires_at>?",
                 (expires_at, token_hash, now - SESSION_REFRESH_GRACE),
@@ -13587,7 +13610,7 @@ def build_messenger_router(
         """Передача владения каналом (channels.editCreator без SRP)."""
         uid = int((await current_user(authorization))["telegram_id"])
         new_owner = payload.get("new_owner_id")
-        if type(new_owner) is not int or new_owner <= 0 or new_owner == uid:
+        if type(new_owner) is not int or not 0 < new_owner < 2**63 or new_owner == uid:
             raise HTTPException(400, "NEW_OWNER_INVALID")
         async with aiosqlite.connect(db_path()) as db:
             await db.execute("BEGIN IMMEDIATE")
@@ -14753,8 +14776,14 @@ def build_messenger_router(
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
         uid = int((await current_user(authorization))["telegram_id"])
-        await require_channel_access(channel_id, uid)
         async with aiosqlite.connect(db_path()) as db:
+            await db.execute("BEGIN")
+            if not await can_view_channel(channel_id, uid, db):
+                raise HTTPException(403, "Это приватный канал. Нужна ссылка-приглашение.")
+            cur = await db.execute("SELECT 1 FROM channel_messages WHERE channel_id=? AND id=?",
+                                   (channel_id, message_id))
+            if not await cur.fetchone():
+                raise HTTPException(404, "Опрос не найден")
             return await _poll_votes_page(db, "channel", message_id, _poll_option_bytes(option), offset, limit)
 
     @router.get("/api/groups/{group_id}/messages/{message_id}/poll-votes")
@@ -14768,7 +14797,13 @@ def build_messenger_router(
     ) -> dict[str, Any]:
         uid = int((await current_user(authorization))["telegram_id"])
         async with aiosqlite.connect(db_path()) as db:
+            await db.execute("BEGIN")
             await require_group_member(db, group_id, uid)
+            history_floor = await group_history_floor(db, group_id, uid)
+            cur = await db.execute("SELECT 1 FROM group_messages WHERE group_id=? AND id=? AND id>?",
+                                   (group_id, message_id, history_floor))
+            if not await cur.fetchone():
+                raise HTTPException(404, "Опрос не найден")
             return await _poll_votes_page(db, "group", message_id, _poll_option_bytes(option), offset, limit)
 
     @router.get("/api/messages/{message_id}/poll-votes")
@@ -14894,33 +14929,11 @@ def build_messenger_router(
         payload: dict[str, Any],
         authorization: str | None = Header(default=None),
     ) -> dict[str, Any]:
-        uid = int((await current_user(authorization))["telegram_id"])
-        target = payload.get("telegram_id")
-        if type(target) is not int or not 0 < target < 2**63 or target == uid:
-            raise HTTPException(400, "Некорректный новый владелец")
-        await channel_row(channel_id)
-        async with aiosqlite.connect(db_path()) as db:
-            await db.execute("BEGIN IMMEDIATE")
-            cur = await db.execute("SELECT owner_telegram_id FROM channels WHERE id=?", (channel_id,))
-            owner_row = await cur.fetchone()
-            if owner_row is None or int(owner_row[0]) != uid:
-                raise HTTPException(403, "Передать канал может только владелец")
-            cur = await db.execute("SELECT 1 FROM accounts WHERE telegram_id=?", (target,))
-            if not await cur.fetchone():
-                raise HTTPException(404, "Пользователь не найден")
-            now = int(time.time())
-            await db.execute("INSERT OR IGNORE INTO channel_members(channel_id,telegram_id,joined_at) VALUES(?,?,?)",
-                             (channel_id, target, now))
-            await db.execute("UPDATE channels SET owner_telegram_id=? WHERE id=?", (target, channel_id))
-            await db.execute("""INSERT INTO channel_admins(channel_id,telegram_id,created_at,rights) VALUES(?,?,?,?)
-                                ON CONFLICT(channel_id,telegram_id) DO UPDATE SET rights=excluded.rights""",
-                             (channel_id, target, now, 127))
-            await db.execute("""INSERT INTO channel_admins(channel_id,telegram_id,created_at,rights) VALUES(?,?,?,?)
-                                ON CONFLICT(channel_id,telegram_id) DO UPDATE SET rights=excluded.rights""",
-                             (channel_id, uid, now, 127))
-            await log_channel_event(db, channel_id, uid, "edit_creator", {"value": target})
-            await db.commit()
-        return {"id": channel_id, "owner_telegram_id": target}
+        result = await transfer_channel(channel_id, {
+            "new_owner_id": payload.get("telegram_id"),
+            "password": payload.get("password"),
+        }, authorization)
+        return {"id": channel_id, "owner_telegram_id": result["owner_telegram_id"]}
 
     @router.put("/api/groups/{group_id}/owner")
     async def transfer_group_owner(
@@ -14937,9 +14950,16 @@ def build_messenger_router(
             member = await require_group_member(db, group_id, uid)
             if member["role"] != "owner":
                 raise HTTPException(403, "Передать группу может только владелец")
-            cur = await db.execute("SELECT 1 FROM accounts WHERE telegram_id=?", (target,))
+            cur = await db.execute("SELECT 1 FROM accounts WHERE telegram_id=? AND is_banned=0", (target,))
             if not await cur.fetchone():
                 raise HTTPException(404, "Пользователь не найден")
+            password = await cloud_password_row(db, uid)
+            if password is not None:
+                candidate = payload.get("password")
+                if not valid_cloud_password(candidate):
+                    raise HTTPException(401, "PASSWORD_MISSING")
+                if not hmac.compare_digest(await cloud_verifier(candidate, password[0]), password[1]):
+                    raise HTTPException(403, "PASSWORD_HASH_INVALID")
             now = int(time.time())
             await db.execute("""INSERT INTO group_members(group_id,telegram_id,role,joined_at) VALUES(?,?,'owner',?)
                                 ON CONFLICT(group_id,telegram_id) DO UPDATE SET role='owner'""",
@@ -21343,14 +21363,20 @@ def build_messenger_router(
                     )
                 else:
                     id_filter = "" if selected_ids is None else " AND id IN (" + ",".join("?" for _ in selected_ids) + ")"
-                    # The pre-history floor hides everything sent before a member joined —
-                    # but it filters *lists*, not exact references. The client resolves a
-                    # quote, a reply and the thread root by fetching ids it already knows
-                    # from /threads/{root}/replies; if any of them is filtered out the list
-                    # comes back empty and the client reports the post as deleted from the
-                    # discussion group. Explicit ids therefore bypass the floor entirely.
-                    floor_filter = "id>?" if selected_ids is None else "1=1"
-                    floor_args = (history_floor,) if selected_ids is None else ()
+                    floor_filter = "id>?"
+                    floor_args = (history_floor,)
+                    if selected_ids and history_floor:
+                        cur = await db.execute(
+                            "SELECT root_message_id,channel_id FROM channel_post_discussions"
+                            " WHERE group_id=? AND root_message_id<=? AND root_message_id IN ("
+                            + ",".join("?" for _ in selected_ids) + ")",
+                            (group_id, history_floor, *selected_ids),
+                        )
+                        visible_roots = [root_id for root_id, source_channel in await cur.fetchall()
+                                         if await can_view_channel(source_channel, uid, db)]
+                        if visible_roots:
+                            floor_filter = "(id>? OR id IN (" + ",".join("?" for _ in visible_roots) + "))"
+                            floor_args += tuple(visible_roots)
                     topic_filter = " AND topic_id IS NULL"
                     if selected_ids is not None:
                         # A discussion can reference a root or comment stored in a forum topic.
@@ -21389,6 +21415,11 @@ def build_messenger_router(
                 break
             await asyncio.sleep(min(1.0, max(0.05, deadline - time.monotonic())))
         items = group_identity_rows(rows, uid)
+        for item in items:
+            if 0 < (item.get("reply_to_id") or 0) <= history_floor:
+                item.pop("reply_to_body", None)
+                item.pop("reply_to_sender_id", None)
+                item.pop("quote", None)
         if not after_id:
             items.reverse()
         await attach_my_reactions(items, "group", group_id, uid)
@@ -21405,7 +21436,9 @@ def build_messenger_router(
         if not term:
             raise HTTPException(status_code=400, detail="Введите текст для поиска")
         async with aiosqlite.connect(db_path()) as db:
+            await db.execute("BEGIN")
             await require_group_member(db, group_id, int(user["telegram_id"]))
+            history_floor = await group_history_floor(db, group_id, int(user["telegram_id"]))
             db.row_factory = aiosqlite.Row
             cur = await db.execute(
                 """SELECT id,group_id,CASE WHEN send_as_id IS NULL THEN sender_telegram_id ELSE 0 END AS sender_id,
@@ -21427,12 +21460,17 @@ def build_messenger_router(
                                   (SELECT d.channel_id FROM channel_post_discussions d WHERE d.group_id=group_messages.group_id AND d.root_message_id=group_messages.id) AS discussion_channel_id,
                                   (SELECT d.post_id FROM channel_post_discussions d WHERE d.group_id=group_messages.group_id AND d.root_message_id=group_messages.id) AS discussion_post_id
                    FROM group_messages
-                   WHERE group_id=? AND topic_id IS NULL AND body LIKE ? COLLATE NOCASE
+                   WHERE group_id=? AND id>? AND topic_id IS NULL AND body LIKE ? COLLATE NOCASE
                    ORDER BY id DESC LIMIT 100""",
-                (group_id, f"%{term}%"),
+                (group_id, history_floor, f"%{term}%"),
             )
             rows = await cur.fetchall()
         items = group_identity_rows(rows, int(user["telegram_id"]))
+        for item in items:
+            if 0 < (item.get("reply_to_id") or 0) <= history_floor:
+                item.pop("reply_to_body", None)
+                item.pop("reply_to_sender_id", None)
+                item.pop("quote", None)
         items.reverse()
         await attach_my_reactions(items, "group", group_id, int(user["telegram_id"]))
         return {"query": term, "messages": items, "count": len(items), "has_more": len(items) == 100}
@@ -22594,6 +22632,13 @@ def build_messenger_router(
         raise HTTPException(404, "Ссылка не найдена или отозвана")
 
     # Рынок коллекционных юзернеймов: карточки, продажа, аукционы, TON.
+    async def authorize_ton_withdrawal(db: Any, uid: int, candidate: Any) -> None:
+        password = await cloud_password_row(db, uid)
+        if password is None or not valid_cloud_password(candidate):
+            raise HTTPException(401, "PASSWORD_MISSING")
+        if not hmac.compare_digest(await cloud_verifier(candidate, password[0]), password[1]):
+            raise HTTPException(403, "PASSWORD_HASH_INVALID")
+
     fragment_market.register_routes(
         router,
         db_path=db_path,
@@ -22603,6 +22648,7 @@ def build_messenger_router(
         idempotency_store=idempotency_store,
         sale_notification=notify_fragment_sale,
         notification_wakeup=push_wakeup,
+        authorize_withdrawal=authorize_ton_withdrawal,
     )
 
     def is_game_collectible(level: int, attributes: str) -> bool:

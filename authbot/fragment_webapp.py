@@ -13,11 +13,13 @@ JavaScript-мост `WaysGram` (`WaysGram.token()`, `WaysGram.theme()`), поэ�
 from __future__ import annotations
 
 import json
+import os
+import secrets
 from collections import deque
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 
 import gift_upgrades
@@ -56,6 +58,14 @@ def note_discussion(line: str) -> None:
     DISCUSSION_EVENTS.append(line)
 
 
+def require_diagnostics_token(x_internal_token: str | None = Header(default=None)) -> None:
+    expected = os.getenv("INTERNAL_API_TOKEN", "").strip()
+    if not expected or not x_internal_token or not secrets.compare_digest(
+        expected.encode(), x_internal_token.encode()
+    ):
+        raise HTTPException(status_code=404, detail="Not found")
+
+
 def register_routes(router: APIRouter, db_path: Any = None) -> None:
     """Отдаёт страницу mini app. Данные берутся обычными /api-методами."""
 
@@ -63,11 +73,18 @@ def register_routes(router: APIRouter, db_path: Any = None) -> None:
     async def fragment_page() -> HTMLResponse:
         if not PAGE_PATH.is_file():
             raise HTTPException(status_code=404, detail="Страница Fragment не собрана")
-        return HTMLResponse(
-            render_page(),
-            # Правки вёрстки должны приезжать сразу, без ожидания кэша WebView.
-            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
-        )
+        nonce = secrets.token_urlsafe(24)
+        page = render_page().replace("<script>", f'<script nonce="{nonce}">')
+        return HTMLResponse(page, headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": (
+                f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                "worker-src 'self' blob:; frame-src 'none'; frame-ancestors 'none'; "
+                "object-src 'none'; base-uri 'none'; form-action 'none'"
+            ),
+        })
 
     @router.get("/fragment/assets/{asset_name}", include_in_schema=False)
     async def fragment_asset(asset_name: str) -> FileResponse:
@@ -86,7 +103,8 @@ def register_routes(router: APIRouter, db_path: Any = None) -> None:
             },
         )
 
-    @router.get("/fragment/backdrop-report", include_in_schema=False)
+    @router.get("/fragment/backdrop-report", include_in_schema=False,
+                dependencies=[Depends(require_diagnostics_token)])
     async def fragment_backdrop_report() -> PlainTextResponse:
         """Текст (а не JSON) — чтобы отчёт читался снаружи без токена.
 
@@ -130,7 +148,8 @@ def register_routes(router: APIRouter, db_path: Any = None) -> None:
             lines.append("no collectible rows with a backdrop name")
         return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
 
-    @router.get("/fragment/gift-report", include_in_schema=False)
+    @router.get("/fragment/gift-report", include_in_schema=False,
+                dependencies=[Depends(require_diagnostics_token)])
     async def fragment_gift_report() -> PlainTextResponse:
         """Какие коллекции знает сервер и с какими именами — только чтение.
 
@@ -189,7 +208,8 @@ def register_routes(router: APIRouter, db_path: Any = None) -> None:
             lines.append("catalog is empty")
         return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
 
-    @router.get("/fragment/discussion-report", include_in_schema=False)
+    @router.get("/fragment/discussion-report", include_in_schema=False,
+                dependencies=[Depends(require_diagnostics_token)])
     async def fragment_discussion_report() -> PlainTextResponse:
         """Состояние корней обсуждений в базе — только чтение.
 
@@ -279,7 +299,8 @@ def register_routes(router: APIRouter, db_path: Any = None) -> None:
             lines.append("no discussion roots yet")
         return PlainTextResponse("\n".join(lines), headers={"Cache-Control": "no-store"})
 
-    @router.get("/fragment/discussion-log", include_in_schema=False)
+    @router.get("/fragment/discussion-log", include_in_schema=False,
+                dependencies=[Depends(require_diagnostics_token)])
     async def fragment_discussion_log() -> PlainTextResponse:
         """Последние запросы клиента по тредам: код ответа и параметры ссылки."""
         lines = [PAGE_BUILD, "events=%d" % len(DISCUSSION_EVENTS)]

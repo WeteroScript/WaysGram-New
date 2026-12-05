@@ -459,6 +459,37 @@ def test_bid_in_the_last_five_minutes_extends_the_auction(env) -> None:
     run(scenario())
 
 
+def test_watcher_requires_a_successful_masterchain_credit():
+    from scripts.ton_watcher import incoming_transfers
+
+    wallet = "0:" + "1" * 64
+    tx = {
+        "account": wallet,
+        "hash": "a" * 64,
+        "mc_block_seqno": 100,
+        "description": {"aborted": False},
+        "account_state_before": {"balance": "10"},
+        "account_state_after": {"balance": "90"},
+        "in_msg": {
+            "source": "0:" + "2" * 64,
+            "destination": wallet,
+            "value": "100",
+            "bounced": False,
+            "message_content": {"decoded": {"comment": "wg:101"}},
+        },
+    }
+    observed = incoming_transfers({"transactions": [
+        tx,
+        {**tx, "mc_block_seqno": 0},
+        {**tx, "emulated": True},
+        {**tx, "description": {"aborted": True}},
+        {**tx, "in_msg": {**tx["in_msg"], "bounced": True}},
+        {**tx, "in_msg": {**tx["in_msg"], "destination": "0:" + "3" * 64}},
+    ]}, wallet)
+    assert observed == [{"memo": "wg:101", "tx_hash": "a" * 64,
+                         "amount_nanoton": "80", "mc_block_seqno": 100}]
+
+
 def test_ton_deposit_is_credited_once_per_transaction_hash(env, monkeypatch: pytest.MonkeyPatch) -> None:
     path, app = env
     monkeypatch.setenv("WAYSGRAM_TON_ADDRESS", "EQ" + "A" * 46)
@@ -473,10 +504,14 @@ def test_ton_deposit_is_credited_once_per_transaction_hash(env, monkeypatch: pyt
             assert state["memo"] == "wg:101"
             assert state["stars_per_ton"] == 100
 
-            body = {"memo": "wg:101", "tx_hash": "a" * 32, "amount_nanoton": "2000000000"}
+            body = {"memo": "wg:101", "tx_hash": "a" * 64, "amount_nanoton": "2000000000", "mc_block_seqno": 100}
             # Без секрета вотчера endpoint закрыт.
             denied = await client.post("/api/internal/ton/deposits", json=body)
             assert denied.status_code == 403
+            unconfirmed = await client.post("/api/internal/ton/deposits",
+                                            headers={"X-WaysGram-Ton-Secret": "watcher-secret-value"},
+                                            json={**body, "mc_block_seqno": 0})
+            assert unconfirmed.status_code == 400
             ok = await client.post("/api/internal/ton/deposits",
                                    headers={"X-WaysGram-Ton-Secret": "watcher-secret-value"},
                                    json=body)
@@ -489,13 +524,21 @@ def test_ton_deposit_is_credited_once_per_transaction_hash(env, monkeypatch: pyt
                                       json=body)
             assert again.status_code == 409
             assert again.json()["detail"]["code"] == "TON_DEPOSIT_DUPLICATE"
+            import base64
+
+            alternate_hash = base64.b64encode(bytes.fromhex(body["tx_hash"])).decode()
+            alternate = await client.post("/api/internal/ton/deposits",
+                                          headers={"X-WaysGram-Ton-Secret": "watcher-secret-value"},
+                                          json={**body, "tx_hash": alternate_hash})
+            assert alternate.status_code == 409
+
             assert await balances(path, 101) == {101: 200}
 
             # Перевод без memo не зачисляется автоматически.
             bad = await client.post("/api/internal/ton/deposits",
                                     headers={"X-WaysGram-Ton-Secret": "watcher-secret-value"},
-                                    json={"memo": "hello", "tx_hash": "b" * 32,
-                                          "amount_nanoton": "1000000000"})
+                                    json={"memo": "hello", "tx_hash": "b" * 64,
+                                          "amount_nanoton": "1000000000", "mc_block_seqno": 100})
             assert bad.status_code == 400
 
     run(scenario())
@@ -519,18 +562,34 @@ def test_ton_withdrawal_is_a_queued_request_behind_the_env_flag(env, monkeypatch
     monkeypatch.setenv("WAYSGRAM_TON_WITHDRAWALS", "1")
 
     async def scenario_enabled() -> None:
+        import hashlib
+
+        password = "test-cloud-password"
+        salt = b"test-salt"
+        verifier = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600_000)
+        async with aiosqlite.connect(path) as db:
+            await db.execute("INSERT INTO api_cloud_passwords VALUES(?,?,?)", (101, salt, verifier))
+            await db.commit()
         async with await client_for(app) as client:
-            created = await client.post("/api/me/ton-withdraw", headers=headers(101),
-                                        json={"stars": 600, "address": address})
+            payload = {"stars": 600, "address": address}
+            authorized = {**headers(101), "Idempotency-Key": "test-ton-withdraw-01"}
+            denied = await client.post("/api/me/ton-withdraw", headers=authorized, json=payload)
+            assert denied.status_code == 401
+            payload["password"] = password
+            created = await client.post("/api/me/ton-withdraw", headers=authorized, json=payload)
             assert created.status_code == 200, created.text
             assert created.json()["status"] == "pending"
             assert created.json()["amount_nanoton"] == str(600 * 10**9 // 100)
+            replayed = await client.post("/api/me/ton-withdraw", headers=authorized, json=payload)
+            assert replayed.status_code == 200 and replayed.json() == created.json()
             assert await balances(path, 101) == {101: 400}
-            small = await client.post("/api/me/ton-withdraw", headers=headers(101),
-                                      json={"stars": 10, "address": address})
+            small = await client.post("/api/me/ton-withdraw",
+                                      headers={**authorized, "Idempotency-Key": "test-ton-withdraw-02"},
+                                      json={**payload, "stars": 10})
             assert small.status_code == 400
-            bad = await client.post("/api/me/ton-withdraw", headers=headers(101),
-                                    json={"stars": 500, "address": "not-an-address"})
+            bad = await client.post("/api/me/ton-withdraw",
+                                    headers={**authorized, "Idempotency-Key": "test-ton-withdraw-03"},
+                                    json={**payload, "stars": 500, "address": "not-an-address"})
             assert bad.status_code == 400
 
     run(scenario_enabled())

@@ -183,12 +183,13 @@ def test_discussion_root_survives_pre_history_floor_for_explicit_ids(env) -> Non
             assert messages.status_code == 200, messages.text
             assert [item["id"] for item in messages.json()["messages"]] == [root]
 
-            # Floor фильтрует списки, а не точные ссылки: старое обычное сообщение
-            # открывается по id так же, как корень треда.
             referenced = await client.get(f"/api/groups/{gid}/messages?message_ids={note_id}",
                                           headers=subscriber)
             assert referenced.status_code == 200, referenced.text
-            assert [item["id"] for item in referenced.json()["messages"]] == [note_id]
+            assert referenced.json()["messages"] == []
+            search = await client.get(f"/api/groups/{gid}/messages/search?q=old+note", headers=subscriber)
+            assert search.status_code == 200 and search.json()["messages"] == []
+
 
             # Обычная история по-прежнему скрывает старые сообщения от новичка.
             history = await client.get(f"/api/groups/{gid}/messages", headers=subscriber)

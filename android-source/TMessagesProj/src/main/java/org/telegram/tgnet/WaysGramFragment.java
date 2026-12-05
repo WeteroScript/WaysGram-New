@@ -157,14 +157,15 @@ public final class WaysGramFragment {
         return WaysGramApi.get(account, "/api/me/ton");
     }
 
-    public static JSONObject withdraw(int account, int stars, String address) throws WaysGramApi.ApiException {
+    public static JSONObject withdraw(int account, int stars, String address, String cloudPassword, String idempotencyKey) throws WaysGramApi.ApiException {
         JSONObject body = new JSONObject();
         try {
             body.put("stars", stars);
             body.put("address", address == null ? "" : address.trim());
+            body.put("password", cloudPassword);
         } catch (Exception ignore) {
         }
-        return WaysGramApi.post(account, "/api/me/ton-withdraw", body);
+        return WaysGramApi.postIdempotent(account, "/api/me/ton-withdraw", body, idempotencyKey);
     }
 
     /**

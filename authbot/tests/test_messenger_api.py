@@ -9722,6 +9722,13 @@ def test_channel_polls_reports_owner_and_rank(api_env) -> None:
             body = votes.json()
             assert body["count"] == 1 and body["votes"][0]["user_id"] == 89912
             assert body["votes"][0]["option"] == 2 and body["next_offset"] == ""
+            other_channel = await client.post("/api/channels", headers=owner,
+                                              json={"title": "Another channel", "username": "extras_other_channel", "is_public": True})
+            assert other_channel.status_code == 201
+            assert (await client.get(
+                f"/api/channels/{other_channel.json()['id']}/messages/{message_id}/poll-votes",
+                headers=voter,
+            )).status_code == 404
             filtered = await client.get(
                 f"/api/channels/{channel_id}/messages/{message_id}/poll-votes?option=1", headers=owner)
             assert filtered.json()["count"] == 0
@@ -9757,6 +9764,10 @@ def test_channel_polls_reports_owner_and_rank(api_env) -> None:
                                      json={"rank": "Самозванец"})).status_code == 403
             assert (await client.put(f"/api/channels/{channel_id}/owner", headers=voter,
                                      json={"telegram_id": 89911})).status_code == 403
+            assert (await client.put(f"/api/channels/{channel_id}/owner", headers=owner,
+                                     json={"telegram_id": 89912})).status_code == 400
+            assert (await client.post(f"/api/channels/{channel_id}/admins", headers=owner,
+                                      json={"telegram_id": 89912, "rights": 1})).status_code == 201
             assert (await client.put(f"/api/channels/{channel_id}/owner", headers=owner,
                                      json={"telegram_id": 89912})).status_code == 200
             assert (await client.get(f"/api/channels/{channel_id}", headers=owner)).json()["owner_telegram_id"] == 89912

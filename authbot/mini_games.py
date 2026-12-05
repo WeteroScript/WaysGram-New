@@ -227,8 +227,10 @@ def register_routes(router, db_path, current_user, is_collectible, is_service_ac
             cur = await db.execute("SELECT 1 FROM mini_games WHERE id=?", (game_id,))
             if await cur.fetchone():
                 raise HTTPException(409, "Приглашение уже существует")
-            cur = await db.execute("""SELECT 1 FROM mini_games WHERE status IN ('pending','active')
-                AND (inviter IN (?,?) OR invitee IN (?,?))""", (uid, peer_id, uid, peer_id))
+            cur = await db.execute("""SELECT 1 FROM mini_games
+                WHERE (status='active' AND (inviter IN (?,?) OR invitee IN (?,?)))
+                   OR (status='pending' AND (inviter=? OR (inviter=? AND invitee=?)))""",
+                (uid, peer_id, uid, peer_id, uid, peer_id, uid))
             if await cur.fetchone():
                 raise HTTPException(409, "У одного из игроков уже есть приглашение или активная игра")
             if mine is not None:
@@ -263,6 +265,10 @@ def register_routes(router, db_path, current_user, is_collectible, is_service_ac
                 await db.execute("UPDATE mini_games SET status='cancelled',version=version+1 WHERE id=?", (game_id,))
             elif action == "accept" and status == "pending" and uid == row["invitee"]:
                 await check_peer(db, uid, peer_id, is_service_account)
+                cur = await db.execute("""SELECT 1 FROM mini_games WHERE status='active'
+                    AND (inviter IN (?,?) OR invitee IN (?,?))""", (uid, peer_id, uid, peer_id))
+                if await cur.fetchone():
+                    raise HTTPException(409, "У одного из игроков уже есть активная игра")
                 if row["inviter_gift"] is not None:
                     await available_gift(db, row["inviter"], row["inviter_gift"], False, is_collectible)
                     await available_gift(db, uid, row["invitee_gift"], True, is_collectible)

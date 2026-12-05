@@ -47,20 +47,15 @@ android {
     }
 
     signingConfigs {
-        debug {
-            storeFile file("../TMessagesProj/config/release.keystore")
-            storeType 'PKCS12'
-            storePassword RELEASE_STORE_PASSWORD
-            keyAlias RELEASE_KEY_ALIAS
-            keyPassword RELEASE_KEY_PASSWORD
-        }
-
         release {
-            storeFile file("../TMessagesProj/config/release.keystore")
+            def releaseKeystore = providers.environmentVariable("WAYSGRAM_RELEASE_KEYSTORE").orNull
+            if (releaseKeystore != null) {
+                storeFile file(releaseKeystore)
+            }
             storeType 'PKCS12'
-            storePassword RELEASE_STORE_PASSWORD
-            keyAlias RELEASE_KEY_ALIAS
-            keyPassword RELEASE_KEY_PASSWORD
+            storePassword providers.environmentVariable("WAYSGRAM_RELEASE_STORE_PASSWORD").orNull
+            keyAlias providers.environmentVariable("WAYSGRAM_RELEASE_KEY_ALIAS").orNull
+            keyPassword providers.environmentVariable("WAYSGRAM_RELEASE_KEY_PASSWORD").orNull
         }
     }
 

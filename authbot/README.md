@@ -133,12 +133,15 @@ WaysGram. Владение хранится в `collectibles` и заселяе�
   возвращается; ставка в последние 5 минут продлевает торги на 5 минут. Расчёт закрывает аукцион
   лениво при чтении карточки и в фоновом воркере, поэтому рестарт сервера ничего не теряет.
 - `GET /api/me/ton` — адрес пополнения, `memo = wg:<telegram_id>`, курс, история.
-- `POST /api/me/ton-withdraw` — `{"stars":N,"address":"..."}`; создаёт заявку в `ton_payouts`, включается
-  `WAYSGRAM_TON_WITHDRAWALS=1`.
-- `POST /api/internal/ton/deposits` — приём от вотчера (`X-WaysGram-Ton-Secret`): `memo`, `tx_hash`,
-  `amount_nanoton`. Повторный `tx_hash` отвечает 409 и звёзды второй раз не начисляет.
+- `POST /api/me/ton-withdraw` — `{"stars":N,"address":"...","password":"..."}` с заголовком `Idempotency-Key`.
+  Нужны действующий облачный пароль и `WAYSGRAM_TON_WITHDRAWALS=1`. При повторе запроса используйте прежний ключ.
+- `POST /api/internal/ton/deposits` — приём от вотчера (`X-WaysGram-Ton-Secret`).
+  Передаются `memo`, `tx_hash`, `amount_nanoton` и `mc_block_seqno`. Повторный хеш отвечает 409.
 
-Вотчер запускается отдельно: `WAYSGRAM_SERVER_URL=... WAYSGRAM_TON_ADDRESS=... WAYSGRAM_TON_WATCHER_SECRET=... python3 scripts/ton_watcher.py`.
+Вотчер проверяет успешное зачисление на настроенный кошелёк по TON Center API v3. Обновляйте его вместе с AuthBot.
+Для своего индексатора можно задать `TONCENTER_URL`, для авторизации в TON Center — `TONCENTER_API_KEY`.
+
+`WAYSGRAM_SERVER_URL=... WAYSGRAM_TON_ADDRESS=... WAYSGRAM_TON_WATCHER_SECRET=... python3 scripts/ton_watcher.py`
 
 ### Авторизация и профиль
 

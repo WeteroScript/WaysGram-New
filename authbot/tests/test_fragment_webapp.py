@@ -229,13 +229,15 @@ def test_page_drops_invisible_characters_when_matching_a_palette() -> None:
     assert "replace(/[^0-9a-zа-я\\s]+/gi, \"\")" in body
 
 
-def test_backdrop_report_is_plain_text_and_shows_codepoints(env) -> None:
-    """Отчёт нужен снаружи без токена: текст, а не JSON, и имя посимвольно."""
+def test_backdrop_report_is_plain_text_and_shows_codepoints(env, monkeypatch) -> None:
+    """Авторизованный отчёт содержит имя посимвольно."""
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-diagnostics-token")
     path, app = env
 
     async def scenario() -> None:
         async with await client_for(app) as client:
-            response = await client.get("/fragment/backdrop-report")
+            assert (await client.get("/fragment/backdrop-report")).status_code == 404
+            response = await client.get("/fragment/backdrop-report", headers={"X-Internal-Token": "test-diagnostics-token"})
             assert response.status_code == 200, response.text
             assert response.headers["content-type"].startswith("text/plain")
             body = response.text
@@ -246,13 +248,15 @@ def test_backdrop_report_is_plain_text_and_shows_codepoints(env) -> None:
     run(scenario())
 
 
-def test_gift_report_lists_catalogue_names(env) -> None:
-    """Имена коллекций видны снаружи: /givenft ищет подарок ровно по этому списку."""
+def test_gift_report_lists_catalogue_names(env, monkeypatch) -> None:
+    """Авторизованный отчёт содержит имена коллекций."""
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-diagnostics-token")
     path, app = env
 
     async def scenario() -> None:
         async with await client_for(app) as client:
-            response = await client.get("/fragment/gift-report")
+            assert (await client.get("/fragment/gift-report")).status_code == 404
+            response = await client.get("/fragment/gift-report", headers={"X-Internal-Token": "test-diagnostics-token"})
             assert response.status_code == 200, response.text
             assert response.headers["content-type"].startswith("text/plain")
             body = response.text
@@ -262,13 +266,15 @@ def test_gift_report_lists_catalogue_names(env) -> None:
     run(scenario())
 
 
-def test_discussion_report_lists_roots(env) -> None:
-    """Отчёт виден снаружи без токена: по нему проверяем корни обсуждений в живой базе."""
+def test_discussion_report_lists_roots(env, monkeypatch) -> None:
+    """Авторизованный отчёт содержит статистику по обсуждениям."""
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-diagnostics-token")
     path, app = env
 
     async def scenario() -> None:
         async with await client_for(app) as client:
-            response = await client.get("/fragment/discussion-report")
+            assert (await client.get("/fragment/discussion-report")).status_code == 404
+            response = await client.get("/fragment/discussion-report", headers={"X-Internal-Token": "test-diagnostics-token"})
             assert response.status_code == 200, response.text
             assert response.headers["content-type"].startswith("text/plain")
             body = response.text
@@ -278,13 +284,15 @@ def test_discussion_report_lists_roots(env) -> None:
     run(scenario())
 
 
-def test_discussion_log_shows_client_requests(env) -> None:
+def test_discussion_log_shows_client_requests(env, monkeypatch) -> None:
     """Журнал тредов: по нему видно, какой из трёх запросов вернул пусто."""
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-diagnostics-token")
     path, app = env
 
     async def scenario() -> None:
         async with await client_for(app) as client:
-            empty = await client.get("/fragment/discussion-log")
+            assert (await client.get("/fragment/discussion-log")).status_code == 404
+            empty = await client.get("/fragment/discussion-log", headers={"X-Internal-Token": "test-diagnostics-token"})
             assert empty.status_code == 200, empty.text
             assert empty.headers["content-type"].startswith("text/plain")
             assert "events=" in empty.text

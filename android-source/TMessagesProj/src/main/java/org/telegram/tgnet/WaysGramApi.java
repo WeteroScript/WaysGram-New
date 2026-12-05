@@ -10,8 +10,10 @@ import org.json.JSONObject;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.waysgram.WaysGramSessionStore;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -61,12 +63,12 @@ public class WaysGramApi {
     }
 
     public static String getToken(int account) {
-        return prefs().getString("token_" + account, null);
+        return WaysGramSessionStore.readNativeToken(ApplicationLoader.applicationContext, account);
     }
 
     public static void saveToken(int account, String token, long expiresAt) {
         boolean changed = !TextUtils.equals(getToken(account), token);
-        prefs().edit().putString("token_" + account, token).putLong("expires_" + account, expiresAt).apply();
+        WaysGramSessionStore.writeNativeToken(ApplicationLoader.applicationContext, account, token, expiresAt);
         if (changed) {
             WaysGramChats.clearAccount(account);
             org.telegram.messenger.waysgram.WaysGramPeerBadges.clearAccount(account);
@@ -74,7 +76,7 @@ public class WaysGramApi {
     }
 
     public static void clearToken(int account) {
-        prefs().edit().remove("token_" + account).remove("expires_" + account).apply();
+        WaysGramSessionStore.writeNativeToken(ApplicationLoader.applicationContext, account, null, 0);
         WaysGramChats.clearAccount(account);
         org.telegram.messenger.waysgram.WaysGramPeerBadges.clearAccount(account);
     }
@@ -189,11 +191,20 @@ public class WaysGramApi {
         return request("POST", path, body, getToken(account), 30000, idempotencyKey);
     }
 
+    private static HttpURLConnection openApiConnection(String path) throws IOException, ApiException {
+        URL url = new URL(BuildVars.WAYSGRAM_API_BASE_URL + path);
+        if (!"https".equals(url.getProtocol())) {
+            throw new ApiException(400, "HTTPS_REQUIRED");
+        }
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        connection.setInstanceFollowRedirects(false);
+        return connection;
+    }
+
     public static JSONObject request(String method, String path, JSONObject body, String token, int timeoutMs, String idempotencyKey) throws ApiException {
         HttpURLConnection connection = null;
         try {
-            URL url = new URL(BuildVars.WAYSGRAM_API_BASE_URL + path);
-            connection = (HttpURLConnection) url.openConnection();
+            connection = openApiConnection(path);
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(timeoutMs);
             connection.setRequestMethod(method); // Android's HttpURLConnection (OkHttp-backed) supports PATCH
@@ -258,8 +269,7 @@ public class WaysGramApi {
                                              String mediaKind, JSONObject metadata, String token) throws ApiException {
         HttpURLConnection connection = null;
         try {
-            URL url = new URL(BuildVars.WAYSGRAM_API_BASE_URL + path);
-            connection = (HttpURLConnection) url.openConnection();
+            connection = openApiConnection(path);
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(120000);
             connection.setRequestMethod("POST");
@@ -304,8 +314,7 @@ public class WaysGramApi {
     public static byte[] download(int account, String path) throws ApiException {
         HttpURLConnection connection = null;
         try {
-            URL url = new URL(BuildVars.WAYSGRAM_API_BASE_URL + path);
-            connection = (HttpURLConnection) url.openConnection();
+            connection = openApiConnection(path);
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(30000);
             connection.setRequestMethod("GET");

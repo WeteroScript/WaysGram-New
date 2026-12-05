@@ -65,7 +65,7 @@ def configure_default_api_base_url(android_root: Path) -> None:
 
     parsed = urlsplit(value)
     if (
-        parsed.scheme not in {"http", "https"}
+        parsed.scheme != "https"
         or not parsed.netloc
         or parsed.path not in {"", "/"}
         or parsed.query
@@ -73,7 +73,7 @@ def configure_default_api_base_url(android_root: Path) -> None:
         or parsed.username
         or parsed.password
     ):
-        raise ValueError("WAYSGRAM_API_BASE_URL must be an absolute HTTP(S) origin")
+        raise ValueError("WAYSGRAM_API_BASE_URL must be an absolute HTTPS origin")
 
     build_vars = (
         android_root

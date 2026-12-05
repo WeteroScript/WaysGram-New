@@ -762,7 +762,7 @@ def test_palette_repaints_a_row_with_foreign_colours_by_name_alone() -> None:
     assert gift_upgrades.align_backdrop_to_palette({"name": "Неизвестный", "center_color": 1}) is False
 
 
-def test_backdrop_report_shows_what_is_stored(env) -> None:
+def test_backdrop_report_shows_what_is_stored(env, monkeypatch) -> None:
     """Отчёт `/fragment/backdrop-report` показывает имя посимвольно и статус палитры.
 
     Устройство показывало лот с фоном «Black» маджентовым, и по внешнему виду записи
@@ -793,9 +793,11 @@ def test_backdrop_report_shows_what_is_stored(env) -> None:
         )
         db.commit()
 
+    monkeypatch.setenv("INTERNAL_API_TOKEN", "test-diagnostics-token")
+
     async def scenario() -> None:
         async with await client_for(app) as client:
-            response = await client.get("/fragment/backdrop-report")
+            response = await client.get("/fragment/backdrop-report", headers={"X-Internal-Token": "test-diagnostics-token"})
             assert response.status_code == 200, response.text
             body = response.text
             assert body.startswith("Fragment · 28.11.2026")

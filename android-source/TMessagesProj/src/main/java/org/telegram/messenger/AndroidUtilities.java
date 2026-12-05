@@ -1900,14 +1900,30 @@ public class AndroidUtilities {
                     pathString = path;
                 }
             } catch (Exception e) {
-                pathString.replace("/./", "/");
-                //igonre
+                return true;
             }
         }
         if (pathString.endsWith(".attheme")) {
             return false;
         }
-        return pathString != null && pathString.toLowerCase().contains("/data/data/" + ApplicationLoader.applicationContext.getPackageName());
+        if (pathString == null) {
+            return true;
+        }
+        Context context = ApplicationLoader.applicationContext;
+        if (isPathInAppData(pathString, context.getApplicationInfo().dataDir)) {
+            return true;
+        }
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isPathInAppData(pathString,
+                context.createDeviceProtectedStorageContext().getDataDir().getPath());
+    }
+
+    private static boolean isPathInAppData(String path, String directory) {
+        try {
+            String canonical = new File(directory).getCanonicalPath();
+            return path.equals(canonical) || path.startsWith(canonical + File.separator);
+        } catch (Exception exception) {
+            return true;
+        }
     }
 
     @SuppressLint("WrongConstant")

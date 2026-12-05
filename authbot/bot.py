@@ -31,14 +31,14 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 from fastapi import FastAPI, Header, HTTPException, Request
-from otp_webhook import OtpWebhookError, parse_telesrv_delivery
+from otp_webhook import MAX_BODY_BYTES, OtpWebhookError, parse_telesrv_delivery
 from pydantic import BaseModel, Field
 import uvicorn
 from cryptography.fernet import Fernet, InvalidToken
 import gift_upgrades
 import gift_crafting
-import waysgram_gifts
 import fragment_webapp
+import waysgram_gifts
 from messenger_api import _assign_unique_number, _gift_attribute_rows, _gift_supports_upgrade, _normalise_attribute_name
 from messenger_api import build_messenger_router, init_messenger_storage, sync_telegram_gifts, _telegram_gift_metadata
 from telegram_mtproto import (
@@ -454,7 +454,12 @@ class Store:
                 (number,),
             )
             row = await cur.fetchone()
-            return dict(row) if row else None
+            if row is None:
+                return None
+            result = dict(row)
+            if int(result["chat_id"]) <= 0:
+                result["chat_id"] = int(result["owner_telegram_id"])
+            return result
 
     async def owned_numbers(self, owner_telegram_id: int) -> list[tuple[str, int]]:
         async with aiosqlite.connect(self.path) as db:
@@ -499,6 +504,9 @@ class Store:
             await db.execute("UPDATE numbers SET owner_telegram_id=? WHERE number=?", (new_owner, number))
             await db.execute("DELETE FROM auth_codes WHERE number=?", (number,))
             await db.execute("DELETE FROM api_sessions WHERE telegram_id=?", (account_id,))
+            cur = await db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_password_challenges'")
+            if await cur.fetchone():
+                await db.execute("DELETE FROM api_password_challenges WHERE telegram_id=?", (account_id,))
             await db.execute("DELETE FROM push_devices WHERE telegram_id=?", (account_id,))
             # Do not deliver old pending notifications to a newly transferred account.
             cur = await db.execute("SELECT 1 FROM messenger.sqlite_master WHERE type='table' AND name='push_outbox'")
@@ -570,14 +578,15 @@ class Store:
             await db.commit()
             return True
 
-    async def save_code(self, number: str, code: str, expires_in: int) -> bool:
+    async def save_code(self, number: str, code: str, expires_in: int, *, expected_owner: int | None = None) -> bool:
         now = int(time.time())
         encrypted_code = self._encrypt_code(code)
         async with aiosqlite.connect(self.path) as db:
             await db.execute("BEGIN IMMEDIATE")
             cur = await db.execute(
-                "SELECT last_code_requested_at FROM numbers WHERE number=?",
-                (number,),
+                """SELECT last_code_requested_at FROM numbers WHERE number=?
+                   AND (? IS NULL OR COALESCE(owner_telegram_id,telegram_id)=?)""",
+                (number, expected_owner, expected_owner),
             )
             row = await cur.fetchone()
             if not row or now - int(row[0]) < 30:
@@ -619,44 +628,44 @@ class Store:
             return code, int(expires_at) - now
 
     async def verify_code(self, number: str, code: str) -> bool:
-        now = int(time.time())
         async with aiosqlite.connect(self.path) as db:
             await db.execute("BEGIN IMMEDIATE")
-            cur = await db.execute(
-                """SELECT id, code, expires_at, attempts, encrypted
-                   FROM auth_codes WHERE number=? ORDER BY id DESC LIMIT 1""",
-                (number,),
-            )
-            row = await cur.fetchone()
-            if not row:
-                await db.rollback()
-                return False
-            row_id, stored_code, expires_at, attempts, encrypted = row
-            if int(expires_at) <= now or int(attempts) >= 5:
-                await db.execute("DELETE FROM auth_codes WHERE id=?", (row_id,))
-                await db.commit()
-                return False
-            try:
-                saved_code = self._decrypt_code(str(stored_code)) if encrypted else str(stored_code)
-            except (InvalidToken, UnicodeDecodeError, ValueError):
-                await db.execute("DELETE FROM auth_codes WHERE id=?", (row_id,))
-                await db.commit()
-                log.error("Deleted an OTP that could not be decrypted during verification")
-                return False
-            if secrets.compare_digest(saved_code, code):
-                await db.execute("DELETE FROM auth_codes WHERE id=?", (row_id,))
-                await db.commit()
-                return True
-            next_attempts = int(attempts) + 1
-            if next_attempts >= 5:
-                await db.execute("DELETE FROM auth_codes WHERE id=?", (row_id,))
-            else:
-                await db.execute(
-                    "UPDATE auth_codes SET attempts=? WHERE id=?",
-                    (next_attempts, row_id),
-                )
+            verified = await self.verify_code_in_transaction(db, number, code)
             await db.commit()
+            return verified
+
+    async def verify_code_in_transaction(self, db: Any, number: str, code: str) -> bool:
+        now = int(time.time())
+        cur = await db.execute(
+            """SELECT id, code, expires_at, attempts, encrypted
+               FROM auth_codes WHERE number=? ORDER BY id DESC LIMIT 1""",
+            (number,),
+        )
+        row = await cur.fetchone()
+        if not row:
             return False
+        row_id, stored_code, expires_at, attempts, encrypted = row
+        if int(expires_at) <= now or int(attempts) >= 5:
+            await db.execute("DELETE FROM auth_codes WHERE id=?", (row_id,))
+            return False
+        try:
+            saved_code = self._decrypt_code(str(stored_code)) if encrypted else str(stored_code)
+        except (InvalidToken, UnicodeDecodeError, ValueError):
+            await db.execute("DELETE FROM auth_codes WHERE id=?", (row_id,))
+            log.error("Deleted an OTP that could not be decrypted during verification")
+            return False
+        if secrets.compare_digest(saved_code, code):
+            await db.execute("DELETE FROM auth_codes WHERE id=?", (row_id,))
+            return True
+        next_attempts = int(attempts) + 1
+        if next_attempts >= 5:
+            await db.execute("DELETE FROM auth_codes WHERE id=?", (row_id,))
+        else:
+            await db.execute(
+                "UPDATE auth_codes SET attempts=? WHERE id=?",
+                (next_attempts, row_id),
+            )
+        return False
 
     async def stats(self) -> tuple[int, int, int]:
         now = int(time.time())
@@ -698,6 +707,8 @@ mtproto_client: Any | None = None
 mtproto_gift_user_client: Any | None = None
 mtproto_gift_catalog: TelegramMTProtoGiftCatalog | None = None
 router = Router()
+router.message.filter(F.chat.type == "private")
+router.callback_query.filter(F.message.chat.type == "private")
 app = FastAPI(title="WaysGram AuthBot internal API", docs_url=None, redoc_url=None)
 
 
@@ -706,40 +717,20 @@ async def request_logging_middleware(request: Request, call_next):
     """Log every API request; never log query values, headers, or request bodies."""
     started_at = time.perf_counter()
     method = request.method
-    path = request.url.path
+    status = 500
     try:
         response = await call_next(request)
-    except Exception:
+        status = response.status_code
+        return response
+    finally:
+        route = request.scope.get("route")
+        path = getattr(route, "path", "<unmatched>")
         duration_ms = (time.perf_counter() - started_at) * 1000
-        log.exception(
-            "HTTP request crashed method=%s path=%s duration_ms=%.2f",
-            method,
-            path,
-            duration_ms,
-        )
-        raise
-
-    duration_ms = (time.perf_counter() - started_at) * 1000
-    status = response.status_code
-    # Открытие комментариев — это три запроса подряд. Пишем их в кольцевой буфер, чтобы
-    # /fragment/discussion-log показал, на каком шаге клиент получает пусто.
-    if ("/discussion" in path or "/threads/" in path
-            or (path.endswith("/messages") and "message_ids=" in request.url.query)):
-        allowed = {key: value for key, value in request.query_params.items()
-                   if key in {"message_ids", "limit", "include_root", "offset_id", "add_offset"}}
-        query = "&".join(f"{key}={value}" for key, value in allowed.items())
-        fragment_webapp.note_discussion(
-            "%s %s %s%s %.0fms" % (status, method, path,
-                                   ("?" + query) if query else "", duration_ms))
-    log_method = log.error if status >= 500 else log.warning if status >= 400 else log.info
-    log_method(
-        "HTTP request completed method=%s path=%s status=%s duration_ms=%.2f",
-        method,
-        path,
-        status,
-        duration_ms,
-    )
-    return response
+        if "/discussion" in path or "/threads/" in path:
+            fragment_webapp.note_discussion(f"{status} {method} {path} {duration_ms:.0f}ms")
+        log_method = log.error if status >= 500 else log.warning if status >= 400 else log.info
+        log_method("HTTP request completed method=%s path=%s status=%s duration_ms=%.2f",
+                   method, path, status, duration_ms)
 
 
 USER_LOCKS: dict[int, asyncio.Lock] = {}
@@ -4782,9 +4773,14 @@ async def receive_telesrv_otp(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=415, detail="Content-Type must be application/json")
 
     try:
-        body = await request.body()
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > MAX_BODY_BYTES:
+                raise HTTPException(413, detail={"error_code": "REQUEST_TOO_LARGE",
+                                                 "message": "Request body is too large"})
+            body.extend(chunk)
         delivery = parse_telesrv_delivery(
-            body,
+            bytes(body),
             request.headers,
             TELESRV_OTP_WEBHOOK_SECRET,
         )
@@ -4860,7 +4856,8 @@ async def receive_telesrv_otp(request: Request) -> dict[str, Any]:
         and latest_code[1] > 0
     )
     if not code_already_stored:
-        if not await store.save_code(delivery.number, delivery.code, delivery.expires_in):
+        if not await store.save_code(delivery.number, delivery.code, delivery.expires_in,
+                                     expected_owner=int(owner["owner_telegram_id"])):
             async with aiosqlite.connect(DATABASE_PATH) as db:
                 await db.execute(
                     """UPDATE otp_webhook_receipts SET status='failed'
@@ -4979,7 +4976,7 @@ async def request_auth_code(
     if await account_is_banned(int(owner["telegram_id"])):
         raise HTTPException(status_code=403, detail="WaysGram account is suspended")
     code = f"{secrets.randbelow(1_000_000):06d}"
-    if not await store.save_code(payload.number, code, 300):
+    if not await store.save_code(payload.number, code, 300, expected_owner=int(owner["owner_telegram_id"])):
         raise HTTPException(status_code=429, detail="Code request is rate limited")
     if bot is None:
         raise HTTPException(status_code=503, detail="Bot is not ready")
@@ -5134,6 +5131,7 @@ async def main() -> None:
         host=INTERNAL_API_HOST,
         port=INTERNAL_API_PORT,
         log_level=os.getenv("LOG_LEVEL", "info").lower(),
+        access_log=False,
     )
     server = uvicorn.Server(config)
     try:
