@@ -80,7 +80,8 @@ final class WaysGramEmojiPacks {
         if (request instanceof TLRPC.TL_messages_getStickerSet) input = ((TLRPC.TL_messages_getStickerSet) request).stickerset;
         else if (request instanceof TLRPC.TL_messages_installStickerSet) input = ((TLRPC.TL_messages_installStickerSet) request).stickerset;
         else input = ((TLRPC.TL_messages_uninstallStickerSet) request).stickerset;
-        if (input == null) return null;
+        if (input == null || input instanceof TLRPC.TL_inputStickerSetShortName
+                && ((TLRPC.TL_inputStickerSetShortName) input).waysGramStickerLink) return null;
         String name = input.short_name;
         if (TextUtils.isEmpty(name)) name = prefs.getString("name:" + input.id, "");
         if (TextUtils.isEmpty(name) || !name.matches("[A-Za-z0-9_]{1,64}")) return null;

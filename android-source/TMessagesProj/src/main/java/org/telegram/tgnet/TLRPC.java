@@ -30574,6 +30574,9 @@ public class TLRPC {
     public static class TL_inputStickerSetShortName extends InputStickerSet {
         public static final int constructor = 0x861cc8a0;
 
+        // Local WaysGram routing hint from an addstickers link.
+        public boolean waysGramStickerLink;
+
         public void readParams(InputSerializedData stream, boolean exception) {
             short_name = stream.readString(exception);
         }
