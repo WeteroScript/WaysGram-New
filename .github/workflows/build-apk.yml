@@ -240,17 +240,27 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
             :TMessagesProj_App:compileAfatReleaseJavaWithJavac 2>&1 | tee /tmp/javac.log
 
-      # Компилятор пишет в /tmp/javac.log, а сам лог уезжает в артефакт на хранилище,
-      # которое не всегда доступно. Ошибки дублируем аннотациями: они читаются через
-      # check-runs API и не зависят от скачивания лога.
+      # Компилятор пишет в /tmp/javac.log, но сам лог уезжает в артефакт на хранилище,
+      # недоступное из рабочей песочницы. Поэтому ошибки дублируем аннотациями и
+      # комментарием к коммиту: и то и другое читается через API.
       - name: Report compile errors
         if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -f /tmp/javac.log ]; then
-            grep -E "error:|symbol:|location:|^e: " /tmp/javac.log | head -40 | while IFS= read -r line; do
+          set -u
+          if [ ! -f /tmp/javac.log ]; then
+            echo "::error::/tmp/javac.log отсутствует — компиляция не дошла до gradle"
+            exit 0
+          fi
+          grep -E "error:|symbol:|location:|^e: |What went wrong|FAILURE:" /tmp/javac.log \
+            | head -40 | while IFS= read -r line; do
               echo "::error::$line"
             done
-          fi
+          body=$(printf '### Ошибки сборки (run %s)\n\n```\n%s\n```\n' \
+            "$GITHUB_RUN_ID" "$(tail -c 5000 /tmp/javac.log)")
+          gh api -X POST "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" \
+            -f body="$body" > /dev/null || echo "::warning::комментарий с логом не опубликован"
 
       - name: Build release APK
         env:
