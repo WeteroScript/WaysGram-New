@@ -240,22 +240,6 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
             :TMessagesProj_App:compileAfatReleaseJavaWithJavac 2>&1 | tee /tmp/javac.log
 
-      # Логи шагов уезжают в артефакт на хранилище, недоступное из рабочей песочницы.
-      # Поэтому на failure() ключевые строки обоих логов печатаются аннотациями —
-      # они читаются через check-runs API без скачивания артефакта.
-      - name: Report build errors
-        if: failure()
-        run: |
-          set -u
-          for log in /tmp/javac.log /tmp/build.log; do
-            [ -f "$log" ] || continue
-            echo "::error::=== $log ==="
-            grep -E "error:|symbol:|location:|What went wrong|FAILURE:|Caused by|Execution failed for task|FAILED|Missing " "$log" \
-              | head -8 | while IFS= read -r line; do
-                echo "::error::$line"
-              done
-          done
-
       - name: Build release APK
         env:
           WAYSGRAM_RELEASE_KEYSTORE_B64: ${{ secrets.WAYSGRAM_RELEASE_KEYSTORE_B64 }}
@@ -278,6 +262,22 @@ jobs:
           ./gradlew --no-daemon --stacktrace --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
             :TMessagesProj_App:assembleAfatRelease 2>&1 | tee /tmp/build.log
+
+      # Логи шагов уезжают в артефакт на хранилище, недоступное из рабочей песочницы.
+      # Поэтому на failure() ключевые строки обоих логов печатаются аннотациями —
+      # они читаются через check-runs API без скачивания артефакта.
+      - name: Report build errors
+        if: failure()
+        run: |
+          set -u
+          for log in /tmp/javac.log /tmp/build.log; do
+            [ -f "$log" ] || continue
+            echo "::error::=== $log ==="
+            grep -E "error:|symbol:|location:|What went wrong|FAILURE:|Caused by|Execution failed for task|FAILED|Missing " "$log" \
+              | head -8 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+          done
 
       - name: Upload build logs
         if: always()
