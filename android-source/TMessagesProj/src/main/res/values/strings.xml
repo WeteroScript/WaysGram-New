@@ -10175,6 +10175,8 @@
     <string name="StarRatingTitle">Rating</string>
     <string name="StarRatingAdded">ADDED</string>
     <string name="StarRatingDeduces">DEDUCTED</string>
+    <string name="WaysGramRatingFuture">The rating updates in %1$s.</string>
+    <string name="WaysGramRatingFuturePreview">In %1$s, the following will be added to your rating:</string>
     <string name="StarRatingFuture_one">The rating will update in %d day after purchases.</string>
     <string name="StarRatingFuture_other">The rating will update in %d days after purchases.</string>
     <string name="StarRatingFuturePreview1_one">This will be your rating in %d day, after</string>

@@ -388,6 +388,22 @@ public class SessionCell extends FrameLayout {
             iconId = R.drawable.filled_paid_broadcast;
             colorKey = Theme.key_avatar_backgroundGreen;
             colorKey2 = Theme.key_avatar_background2Green;
+        } else if (platform.equals("wg_gift")) {
+            iconId = R.drawable.msg_input_gift;
+            colorKey = Theme.key_avatar_backgroundPink;
+            colorKey2 = Theme.key_avatar_background2Pink;
+        } else if (platform.equals("wg_message") || platform.equals("wg_media")) {
+            iconId = platform.equals("wg_message") ? R.drawable.msg_channel : R.drawable.filled_paid_broadcast;
+            colorKey = Theme.key_avatar_backgroundBlue;
+            colorKey2 = Theme.key_avatar_background2Blue;
+        } else if (platform.equals("wg_reaction")) {
+            iconId = R.drawable.star_reaction;
+            colorKey = Theme.key_color_yellow;
+            colorKey2 = Theme.key_color_orange;
+        } else if (platform.equals("wg_credit") || platform.equals("wg_debit")) {
+            iconId = platform.equals("wg_credit") ? R.drawable.filled_star_plus : R.drawable.msg_premium_liststar;
+            colorKey = platform.equals("wg_credit") ? Theme.key_avatar_backgroundGreen : Theme.key_avatar_backgroundCyan;
+            colorKey2 = platform.equals("wg_credit") ? Theme.key_avatar_background2Green : Theme.key_avatar_background2Cyan;
         } else if (platform.equals("?")) {
             iconId = R.drawable.msg_emoji_question;
             colorKey = -1;

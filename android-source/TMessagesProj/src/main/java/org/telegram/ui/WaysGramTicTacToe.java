@@ -15,11 +15,14 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.waysgram.WaysGramGiftAttributes;
 import org.telegram.messenger.waysgram.WaysGramProfileGiftsController;
+import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.WaysGramApi;
+import org.telegram.tgnet.WaysGramMapper;
 import org.telegram.tgnet.tl.TL_stars;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
@@ -27,6 +30,8 @@ import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Gifts.GiftSheet;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.WeakHashMap;
 import java.util.UUID;
 
 final class WaysGramTicTacToe {
@@ -37,17 +42,19 @@ final class WaysGramTicTacToe {
     private final String path;
     private final Runnable poll = this::pollGame;
 
-    private ScrollView gamePanel;
-    private LinearLayout stakeCards;
+    private final WeakHashMap<FrameLayout, String> boundCards = new WeakHashMap<>();
+    private final LinkedHashMap<String, JSONObject> games = new LinkedHashMap<>(16, .75f, true);
     private GridLayout pickerCards;
     private JSONArray pickerItems;
-    private JSONObject game;
+    private int nextCard;
     private final WaysGramGiftAttributes.Listener giftListener = giftId -> {
-        if (stakeCards != null && game != null) {
+        for (FrameLayout host : new ArrayList<>(boundCards.keySet())) {
+            JSONObject state = games.get(boundCards.get(host));
+            if (state == null || !host.isAttachedToWindow()) continue;
             for (String side : new String[]{"inviter_gift_card", "invitee_gift_card"}) {
-                JSONObject gift = game.optJSONObject(side);
+                JSONObject gift = state.optJSONObject(side);
                 if (gift != null && giftId.equals(gift.optString("telegram_gift_id"))) {
-                    renderStakes(game);
+                    render(host, state);
                     break;
                 }
             }
@@ -61,8 +68,6 @@ final class WaysGramTicTacToe {
             }
         }
     };
-    private String seenGame = "";
-    private int shownVersion = -1;
     private boolean running;
     private boolean polling;
     private boolean acting;
@@ -80,6 +85,12 @@ final class WaysGramTicTacToe {
         running = true;
         WaysGramGiftAttributes.attach(chat.getParentActivity(), account);
         WaysGramGiftAttributes.addListener(giftListener);
+        // The latest-game endpoint also restores the chat card for in-progress legacy games.
+        polling = true;
+        send("GET", path, null, false, response -> {
+            JSONObject latest = response.optJSONObject("game");
+            if (latest != null) display(latest);
+        });
         AndroidUtilities.runOnUIThread(poll, 350);
     }
 
@@ -93,8 +104,6 @@ final class WaysGramTicTacToe {
         acting = false;
         generation++;
         AndroidUtilities.cancelRunOnUIThread(poll);
-        dismissGame();
-        shownVersion = -1;
     }
 
     void open() {
@@ -102,57 +111,89 @@ final class WaysGramTicTacToe {
         chat.showDialog(builder()
                 .setTitle(string(R.string.WaysGramMiniGames))
                 .setItems(new CharSequence[]{string(R.string.WaysGramTicTacToe)}, (dialog, index) ->
-                        AndroidUtilities.runOnUIThread(() -> load(true)))
+                        AndroidUtilities.runOnUIThread(() -> load()))
                 .setNegativeButton(string(R.string.Cancel), null).create());
+    }
+
+    static String gameId(MessageObject message) {
+        if (!(message.messageOwner.action instanceof TLRPC.TL_messageActionCustomAction)) return null;
+        String action = message.messageOwner.action.message;
+        return action != null && action.startsWith(WaysGramMapper.MINI_GAME_ACTION)
+                ? action.substring(WaysGramMapper.MINI_GAME_ACTION.length()) : null;
+    }
+
+    void bind(FrameLayout host, String id) {
+        boundCards.put(host, id);
+        render(host, games.get(id));
     }
 
     private void pollGame() {
         if (!running) return;
-        if (!acting && !polling) load(false);
+        if (!acting && !polling) {
+            ArrayList<String> visible = new ArrayList<>();
+            for (FrameLayout host : new ArrayList<>(boundCards.keySet())) {
+                String id = boundCards.get(host);
+                JSONObject state = games.get(id);
+                if (id != null && host.isAttachedToWindow() && (state == null || isCurrent(state))
+                        && !visible.contains(id)) {
+                    visible.add(id);
+                }
+            }
+            if (!visible.isEmpty()) {
+                nextCard %= visible.size();
+                String id = visible.get(nextCard++);
+                polling = true;
+                send("GET", path + "/" + id, null, false, response -> {
+                    JSONObject state = response.optJSONObject("game");
+                    if (state != null) display(state);
+                });
+            }
+        }
         AndroidUtilities.runOnUIThread(poll, POLL_INTERVAL);
     }
 
-    private void load(boolean manual) {
-        if (!running || acting) return;
-        if (!manual) polling = true;
-        send("GET", path, null, manual, response -> {
+    private void load() {
+        send("GET", path, null, true, response -> {
             JSONObject loaded = response.optJSONObject("game");
             if (loaded != null && isCurrent(loaded)) {
-                if (manual) shownVersion = -1;
                 display(loaded);
-            } else if (manual) {
+                int messageId = loaded.optInt("message_id");
+                if (messageId > 0) chat.scrollToMessageId(messageId, 0, false, 0, true, 0);
+            } else {
                 chooseMode();
-            } else if (loaded != null) {
-                display(loaded);
             }
         });
     }
 
     private void display(JSONObject loaded) {
         String id = loaded.optString("id");
-        int version = loaded.optInt("version");
-        if (game != null && id.equals(game.optString("id")) && version < game.optInt("version")) return;
-        game = loaded;
-        boolean active = isCurrent(loaded);
-        if (!active && !id.equals(seenGame)) return;
-        if (id.equals(seenGame) && shownVersion == version) return;
-        if (!(chat.getFragmentView() instanceof FrameLayout)) return;
-        FrameLayout host = (FrameLayout) chat.getFragmentView();
-        dismissGame();
+        JSONObject previous = games.get(id);
+        if (previous != null && loaded.optInt("version") <= previous.optInt("version")) return;
+        games.put(id, loaded);
+        if (games.size() > 64) games.remove(games.keySet().iterator().next());
+        for (FrameLayout host : new ArrayList<>(boundCards.keySet())) {
+            if (id.equals(boundCards.get(host))) render(host, loaded);
+        }
+    }
+
+    private void render(FrameLayout host, JSONObject loaded) {
+        host.removeAllViews();
         Context context = host.getContext();
-        gamePanel = new ScrollView(context);
-        gamePanel.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        gamePanel.setFillViewport(false);
-        gamePanel.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(20), color(Theme.key_windowBackgroundWhite)));
-        gamePanel.setElevation(AndroidUtilities.dp(6));
         LinearLayout panel = new LinearLayout(context);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
         int padding = AndroidUtilities.dp(16);
         panel.setPadding(padding, padding, padding, padding);
-        gamePanel.addView(panel);
+        panel.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(20), color(Theme.key_windowBackgroundWhite)));
+        int width = Math.min(320, Math.max(220, (int) (AndroidUtilities.displaySize.x / AndroidUtilities.density) - 24));
+        host.addView(panel, LayoutHelper.createFrame(width, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 4, 0, 4));
         panel.addView(label(context, R.string.WaysGramTicTacToe, 19, Theme.key_windowBackgroundWhiteBlackText, true),
                 LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        if (loaded == null) {
+            panel.addView(label(context, R.string.Loading, 14, Theme.key_windowBackgroundWhiteGrayText, false));
+            return;
+        }
+        boolean active = isCurrent(loaded);
         String status = loaded.optString("status");
         boolean pending = "pending".equals(status);
         boolean inviter = loaded.optLong("inviter") == me;
@@ -165,11 +206,11 @@ final class WaysGramTicTacToe {
         panel.addView(label(context, message, 14, Theme.key_windowBackgroundWhiteGrayText, false),
                 LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 10));
 
-        if (!loaded.isNull("inviter_gift") && (active || "draw".equals(status) || "won".equals(status))) {
-            stakeCards = new LinearLayout(context);
+        if (!loaded.isNull("inviter_gift")) {
+            LinearLayout stakeCards = new LinearLayout(context);
             stakeCards.setGravity(Gravity.CENTER);
             panel.addView(stakeCards, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
-            renderStakes(loaded);
+            renderStakes(stakeCards, loaded);
         } else if (pending) {
             panel.addView(label(context, R.string.WaysGramGameNoWager, 14, Theme.key_windowBackgroundWhiteGrayText, false));
         }
@@ -177,33 +218,18 @@ final class WaysGramTicTacToe {
         if (!pending && (active || "draw".equals(status) || "won".equals(status))) {
             panel.addView(board(context, loaded, myTurn), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         }
-        if (pending || !active) {
+        if (pending) {
             LinearLayout actions = new LinearLayout(context);
             actions.setGravity(Gravity.CENTER);
             panel.addView(actions, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44, 0, 8, 0, 0));
             if (pending && !inviter) {
                 addAction(actions, R.string.Accept, true, () -> action(loaded, "accept", -1));
             }
-            addAction(actions, pending ? R.string.Cancel : R.string.OK, false,
-                    pending ? () -> action(loaded, "cancel", -1) : this::dismissGame);
+            addAction(actions, R.string.Cancel, false, () -> action(loaded, "cancel", -1));
         }
-        int width = Math.min(320, Math.max(220, (int) (host.getWidth() / AndroidUtilities.density) - 24));
-        int height = host.getHeight() - AndroidUtilities.dp(120);
-        host.addView(gamePanel, LayoutHelper.createFrame(width, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
-        if (height > 0) {
-            ScrollView view = gamePanel;
-            view.post(() -> {
-                if (view == gamePanel && view.getHeight() > height) {
-                    view.getLayoutParams().height = height;
-                    view.requestLayout();
-                }
-            });
-        }
-        seenGame = id;
-        shownVersion = version;
     }
 
-    private void renderStakes(JSONObject loaded) {
+    private void renderStakes(LinearLayout stakeCards, JSONObject loaded) {
         stakeCards.removeAllViews();
         for (String side : new String[]{"inviter", "invitee"}) {
             JSONObject gift = loaded.optJSONObject(side + "_gift_card");
@@ -387,16 +413,6 @@ final class WaysGramTicTacToe {
                 else if (interactive) message(failure);
             });
         });
-    }
-
-    private void dismissGame() {
-        if (gamePanel != null) {
-            if (gamePanel.getParent() instanceof FrameLayout) {
-                ((FrameLayout) gamePanel.getParent()).removeView(gamePanel);
-            }
-            gamePanel = null;
-            stakeCards = null;
-        }
     }
 
     private void message(String text) {

@@ -1118,8 +1118,15 @@ public class ReactionsContainerLayout extends FrameLayout implements Notificatio
         selectedReactions.clear();
         selectedReactions.addAll(message.getChoosenReactions());
         List<ReactionsLayoutInBubble.VisibleReaction> palette = new ArrayList<>();
-        for (String emoji : org.telegram.tgnet.WaysGramReactions.EMOJI) {
-            palette.add(ReactionsLayoutInBubble.VisibleReaction.fromEmojicon(emoji));
+        for (TLRPC.TL_availableReaction reaction : org.telegram.tgnet.WaysGramReactions.catalog()) {
+            if (reaction.inactive) continue;
+            ReactionsLayoutInBubble.VisibleReaction item =
+                    ReactionsLayoutInBubble.VisibleReaction.fromEmojicon(reaction.reaction);
+            if ("❤".equals(org.telegram.tgnet.WaysGramReactions.normalize(reaction.reaction))) {
+                palette.add(Math.min(1, palette.size()), item);
+            } else {
+                palette.add(item);
+            }
         }
         setVisibleReactionsList(palette, false);
     }

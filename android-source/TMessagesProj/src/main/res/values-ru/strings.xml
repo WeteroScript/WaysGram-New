@@ -10047,6 +10047,8 @@
     <string name="StarRatingTitle">Рейтинг</string>
     <string name="StarRatingAdded">ПЛЮС</string>
     <string name="StarRatingDeduces">МИНУС</string>
+    <string name="WaysGramRatingFuture">Рейтинг обновится через %1$s.</string>
+    <string name="WaysGramRatingFuturePreview">Через %1$s к рейтингу добавятся:</string>
     <string name="StarRatingFuture_one">Рейтинг обновится через %d день.</string>
     <string name="StarRatingFuture_other">Рейтинг обновится через %d дня.</string>
     <string name="StarRatingFuturePreview1_one">Таким станет Ваш рейтинг через %d день, когда</string>

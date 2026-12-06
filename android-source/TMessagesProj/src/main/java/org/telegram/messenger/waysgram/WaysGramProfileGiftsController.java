@@ -108,6 +108,11 @@ public final class WaysGramProfileGiftsController {
 
     private Runnable inventoryUpdatedListener;
     private boolean hasVisibleGifts;
+    private int giftCount;
+
+    public int getGiftCount() {
+        return giftCount;
+    }
 
     public boolean hasVisibleGifts() {
         return hasVisibleGifts;
@@ -171,6 +176,7 @@ public final class WaysGramProfileGiftsController {
                     } else if (changed) {
                         container.replaceWaysGramInventory(nativeGifts);
                     }
+                    giftCount = nativeGifts.size();
                     boolean visible = !nativeGifts.isEmpty();
                     boolean visibilityChanged = hasVisibleGifts != visible;
                     hasVisibleGifts = visible;

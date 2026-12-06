@@ -86,10 +86,19 @@ final class WaysGramEmojiPacks {
         if (TextUtils.isEmpty(name) || !name.matches("[A-Za-z0-9_]{1,64}")) return null;
         name = name.toLowerCase(java.util.Locale.ROOT);
         if (request instanceof TLRPC.TL_messages_uninstallStickerSet) {
+            if (!prefs.contains("installed:" + name)) return null;
             prefs.edit().remove("installed:" + name).apply();
             return new TLRPC.TL_boolTrue();
         }
-        SerializedData data = new SerializedData(WaysGramApi.download(account, "/api/telegram/emoji-packs/" + name));
+        byte[] response;
+        try {
+            response = WaysGramApi.download(account, "/api/telegram/emoji-packs/" + name);
+        } catch (WaysGramApi.ApiException error) {
+            // A t.me/addstickers short name uses the same TL request as an emoji pack.
+            if (error.status == 404) return null;
+            throw error;
+        }
+        SerializedData data = new SerializedData(response);
         TLRPC.TL_messages_stickerSet pack = TLRPC.messages_StickerSet.TLdeserialize(data, data.readInt32(true), true);
         SharedPreferences.Editor editor = prefs.edit().putString("name:" + pack.set.id, name);
         if (request instanceof TLRPC.TL_messages_installStickerSet) {

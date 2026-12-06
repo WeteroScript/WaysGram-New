@@ -2338,6 +2338,7 @@ public class TL_stars {
     }
 
     public static class StarsTransaction extends TLObject {
+        public String waysGramOperation;
 
         public int flags;
         public boolean refund;

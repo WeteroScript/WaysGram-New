@@ -109,7 +109,18 @@ def test_draw_and_timeout_keep_original_owners(env):
             expired = (await act(client, game, 101, "move", 0)).json()["game"]
             assert expired["status"] == "draw" and expired["winner"] is None
             assert await owners(path) == {FIRST: 101, SECOND: 102}
-            assert (await invite(client, wagers=False))["status"] == "pending"
+            fresh = await invite(client, wagers=False)
+            assert fresh["status"] == "pending" and fresh["message_id"] != game["message_id"]
+            for player, peer in ((101, 102), (102, 101)):
+                history = await client.get(f"/api/messages?with={peer}", headers=headers(player))
+                cards = {row["id"]: row["mini_game_id"] for row in history.json()["messages"] if row.get("mini_game_id")}
+                assert cards[game["message_id"]] == game["id"]
+                assert cards[fresh["message_id"]] == fresh["id"]
+                finished = await client.get(f"{PATH}{peer}/{game['id']}", headers=headers(player))
+                assert finished.json()["game"]["status"] == "draw"
+                assert finished.json()["game"]["invitee_gift_card"]["serial_number"] == SECOND
+            private = await client.get(f"{PATH}102/{game['id']}", headers=headers(ADMIN))
+            assert private.status_code == 404
 
     run(scenario())
 

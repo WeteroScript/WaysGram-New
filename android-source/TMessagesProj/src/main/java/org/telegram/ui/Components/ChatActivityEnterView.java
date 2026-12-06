@@ -3635,9 +3635,15 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public long getStarsPrice() {
-        return parentFragment != null ?
+        final long stock = parentFragment != null ?
                 parentFragment.getMessagesController().getSendPaidMessagesStars(parentFragment.getDialogId()) :
                 MessagesController.getInstance(currentAccount).getSendPaidMessagesStars(dialog_id);
+        if (stock > 0 || !org.telegram.tgnet.WaysGramTransport.ENABLED || dialog_id <= 0) {
+            return stock;
+        }
+        // WaysGram: цена личного сообщения приходит с сервера собеседника и живёт в
+        // WaysGramPaidDm. Кнопка отправки показывает её так же, как в Telegram.
+        return org.telegram.ui.WaysGramPaidDm.peerFeeStars(currentAccount, dialog_id);
     }
 
     public boolean areLiveCommentsFree() {
@@ -3754,6 +3760,14 @@ public class ChatActivityEnterView extends FrameLayout implements
         giftButton.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector)));
         attachLayout.addView(giftButton, 0, LayoutHelper.createFrame(DEFAULT_HEIGHT, DEFAULT_HEIGHT, Gravity.CENTER_VERTICAL | Gravity.RIGHT));
         giftButton.setOnClickListener(v -> {
+            if (org.telegram.tgnet.WaysGramTransport.ENABLED) {
+                TLRPC.User user = parentFragment.getCurrentUser();
+                if (user != null && !user.self && !user.bot) {
+                    new GiftSheet(getContext(), currentAccount, user.id, null, null)
+                            .setBirthday(BirthdayController.isToday(parentFragment.getCurrentUserInfo())).show();
+                }
+                return;
+            }
             SharedPreferences.Editor edit = MessagesController.getInstance(currentAccount).getMainSettings().edit();
             if (BirthdayController.isToday(parentFragment.getCurrentUserInfo())) {
                 edit.putBoolean(Calendar.getInstance().get(Calendar.YEAR) + "show_gift_for_" + parentFragment.getDialogId(), false);

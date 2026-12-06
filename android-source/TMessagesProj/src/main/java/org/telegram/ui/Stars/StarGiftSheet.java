@@ -2801,6 +2801,10 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
         public void setPreviewingAttributes(/* int page = 1, */ArrayList<TL_stars.StarGiftAttribute> sampleAttributes) {
             final int page = 1;
 
+            if (rotationAnimator != null) {
+                rotationAnimator.cancel();
+                rotationAnimator = null;
+            }
             this.sampleAttributes = sampleAttributes;
             models = new BagRandomizer(findAttributes(sampleAttributes, TL_stars.starGiftAttributeModel.class));
             patterns = new BagRandomizer(findAttributes(sampleAttributes, TL_stars.starGiftAttributePattern.class));
@@ -6481,7 +6485,7 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
     private static final int WAYSGRAM_POOL_LIMIT = 24;
     private static final int WAYSGRAM_REEL_PATTERNS = 3;
     /** Попытки по 250 мс, в течение которых страница «Улучшить» ждёт анимации пула. */
-    private static final int WAYSGRAM_PREVIEW_ATTEMPTS = 40;
+    private static final int WAYSGRAM_PREVIEW_ATTEMPTS = 120;
     private static final int WAYSGRAM_PREVIEW_REEL_WAIT_ATTEMPTS = 10;
     private static final int WAYSGRAM_REVEAL_ATTEMPTS = 20;
     private static final int WAYSGRAM_REVEAL_REEL_WAIT_ATTEMPTS = 6;
@@ -6610,19 +6614,23 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
 
     private void tryWaysGramPreviewArtwork(String serial, JSONObject pool, int generation, int attempts) {
         if (!waysGramUpgradeActive(serial) || currentPage.to != PAGE_UPGRADE
-                || generation != waysGramPreviewGeneration || waysGramPreviewAnimated || button.isLoading()) return;
+                || generation != waysGramPreviewGeneration || button.isLoading()) return;
         String giftId = waysGramUpgradePreview == null ? "" : waysGramUpgradePreview.optString("telegram_gift_id", "");
         ArrayList<TL_stars.StarGiftAttribute> attributes = waysGramCandidateAttributes(giftId, pool);
-        // Анимации пула докачиваются в фоне, а лента умеет рисовать только скачанное.
-        // Короткая пауза даёт ей наполниться; за её пределом крутим тем, что успело прийти.
+        final boolean reelReady = waysGramReelReady(giftId, pool);
         final boolean waitedEnough = attempts <= WAYSGRAM_PREVIEW_ATTEMPTS - WAYSGRAM_PREVIEW_REEL_WAIT_ATTEMPTS;
-        if (waysGramHasAllAttributes(attributes) && (waitedEnough || waysGramReelReady(giftId, pool))) {
+        // Start with the available artwork while the rest of the pool downloads.
+        // Rebuild at bounded intervals so newly loaded models join the reel without starving its animation.
+        final boolean refresh = !waysGramPreviewAnimated || reelReady || attempts % 20 == 0;
+        if (refresh && (waitedEnough || reelReady) && waysGramHasAllAttributes(attributes)
+                && (!waysGramPreviewAnimated || sample_attributes.size() < attributes.size())) {
             waysGramPreviewAnimated = true;
             sample_attributes = attributes;
             if (roller == null) roller = new Roller(topView);
             roller.preload(attributes);
             topView.setPreviewingAttributes(attributes);
-        } else if (attempts > 0) {
+        }
+        if (attempts > 0 && (!reelReady || !waysGramPreviewAnimated)) {
             AndroidUtilities.runOnUIThread(() -> tryWaysGramPreviewArtwork(serial, pool, generation, attempts - 1), 250);
         }
     }
@@ -6647,7 +6655,10 @@ public class StarGiftSheet extends BottomSheetWithRecyclerListView implements No
                     attrs.add(a);
                 } else {
                     long documentId = entry.optLong(3, 0);
-                    TLRPC.Document document = org.telegram.messenger.waysgram.WaysGramGiftAttributes.documentById(giftId, documentId);
+                    TLRPC.Document document = documentId == 0
+                            ? org.telegram.messenger.waysgram.WaysGramGiftAttributes.document(
+                                    giftId, kind == 0 ? "model" : "pattern", entry.optString(0))
+                            : org.telegram.messenger.waysgram.WaysGramGiftAttributes.documentById(giftId, documentId);
                     if (document == null) continue;
                     if (kind == 0) {
                         TL_stars.starGiftAttributeModel a = new TL_stars.starGiftAttributeModel();

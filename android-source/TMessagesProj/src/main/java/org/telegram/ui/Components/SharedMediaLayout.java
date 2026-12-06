@@ -6891,13 +6891,22 @@ public class SharedMediaLayout extends FrameLayout implements NotificationCenter
             waysGramGiftsController = new WaysGramProfileGiftsController(
                     getContext(), profileActivity, waysGramGiftsContainer,
                     waysGramProfileOwnerId());
-            waysGramGiftsController.setInventoryUpdatedListener(() -> updateTabs(true));
+            waysGramGiftsController.setInventoryUpdatedListener(() -> {
+                updateTabs(true);
+                if (getClosestTab() == TAB_WAYSGRAM_GIFTS) {
+                    onSelectedTabChanged();
+                }
+            });
             waysGramGiftsContainer.setWaysGramGiftUpdatedListener(waysGramGiftsController::refresh);
             waysGramGiftsContainer.setInventoryBottomInset(pagesPaddingBottom);
             if (lastVisibleHeight > 0) waysGramGiftsContainer.setVisibleHeight(lastVisibleHeight);
             waysGramGiftsContainer.setPaddingTop(
                     dp(48) + (topPanelLayout != null ? ((int) topPanelLayout.getAnimatedHeightWithPadding(0)) : 0));
         }
+    }
+
+    public int getWaysGramGiftsCount() {
+        return waysGramGiftsController == null ? 0 : waysGramGiftsController.getGiftCount();
     }
 
     private long waysGramProfileOwnerId() {
@@ -6935,8 +6944,9 @@ public class SharedMediaLayout extends FrameLayout implements NotificationCenter
             changed++;
         }
         long waysGramProfileOwner = waysGramProfileOwnerId();
-        boolean hasWaysGramGifts = waysGramProfileOwner > 0 && waysGramGiftsController != null
-                && waysGramGiftsController.hasVisibleGifts();
+        boolean hasWaysGramGifts = org.telegram.tgnet.WaysGramTransport.ENABLED && waysGramProfileOwner > 0
+                && (waysGramProfileOwner == profileActivity.getUserConfig().getClientUserId()
+                    || waysGramGiftsController != null && waysGramGiftsController.hasVisibleGifts());
         // Keep Media navigable while counts are pending, and let it show its normal empty state.
         boolean hasPhotoVideoTab = !isStoriesView() && (hasMedia[0] > 0
                 || waysGramProfileOwner > 0 && org.telegram.tgnet.WaysGramTransport.ENABLED);

@@ -1793,7 +1793,8 @@ public class MessagesController extends BaseController implements NotificationCe
         storyWeatherPreload = mainPreferences.getBoolean("storyWeatherPreload", true);
         starsGiftsEnabled = mainPreferences.getBoolean("starsGiftsEnabled", true);
         stargiftsBlocked = mainPreferences.getBoolean("stargiftsBlocked", false);
-        starsPaidReactionAmountMax = mainPreferences.getLong("starsPaidReactionAmountMax", 10_000L);
+        starsPaidReactionAmountMax = org.telegram.tgnet.WaysGramTransport.ENABLED
+                ? 100_000L : mainPreferences.getLong("starsPaidReactionAmountMax", 10_000L);
         starsSubscriptionAmountMax = mainPreferences.getLong("starsSubscriptionAmountMax", 2500L);
         starsUsdSellRate1000 = mainPreferences.getFloat("starsUsdSellRate1000", 2000);
         starsUsdWithdrawRate1000 = mainPreferences.getFloat("starsUsdWithdrawRate1000", 1200);
@@ -4653,7 +4654,7 @@ public class MessagesController extends BaseController implements NotificationCe
                 case "stars_paid_reaction_amount_max": {
                     if (value.value instanceof TLRPC.TL_jsonNumber) {
                         TLRPC.TL_jsonNumber num = (TLRPC.TL_jsonNumber) value.value;
-                        if ((long) num.value != starsPaidReactionAmountMax) {
+                        if (!org.telegram.tgnet.WaysGramTransport.ENABLED && (long) num.value != starsPaidReactionAmountMax) {
                             starsPaidReactionAmountMax = (long) num.value;
                             editor.putLong("starsPaidReactionAmountMax", starsPaidReactionAmountMax);
                             changed = true;

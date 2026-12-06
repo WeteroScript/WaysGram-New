@@ -45,8 +45,15 @@ async def init_storage(db, schema: str) -> None:
         inviter_gift TEXT, invitee_gift TEXT, board TEXT NOT NULL DEFAULT '.........',
         status TEXT NOT NULL DEFAULT 'pending', turn INTEGER, winner INTEGER,
         deadline INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 0,
+        message_id INTEGER, stake_cards_json TEXT,
         CHECK(inviter<>invitee), CHECK((inviter_gift IS NULL)=(invitee_gift IS NULL))
     )""")
+    async with db.execute(f"PRAGMA {schema}.table_info(mini_games)") as cursor:
+        columns = {row[1] for row in await cursor.fetchall()}
+    for column, kind in (("message_id", "INTEGER"), ("stake_cards_json", "TEXT")):
+        if column not in columns:
+            await db.execute(f"ALTER TABLE {schema}.mini_games ADD COLUMN {column} {kind}")
+    await db.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS {schema}.idx_mini_games_message ON mini_games(message_id)")
     for role in ("inviter", "invitee"):
         await db.execute(f"""CREATE INDEX IF NOT EXISTS {schema}.idx_mini_games_{role}
             ON mini_games({role}, status, deadline)""")
@@ -105,14 +112,26 @@ def gift_card(row):
     return card
 
 
+async def create_game_message(db, record_event, game_id: str, inviter: int, invitee: int, now: int) -> None:
+    cursor = await db.execute(
+        "INSERT INTO messages(sender_telegram_id,recipient_telegram_id,body,created_at) VALUES(?,?,?,?)",
+        (inviter, invitee, "Крестики-нолики", now),
+    )
+    message_id = int(cursor.lastrowid)
+    await db.execute("UPDATE mini_games SET message_id=? WHERE id=?", (message_id, game_id))
+    await record_event(db, "dm", message_id, "new_message", inviter, user_a=inviter, user_b=invitee)
+
+
 async def public(db, row):
     if row is None:
         return None
     game = {key: row[key] for key in (
-        "id", "inviter", "invitee", "inviter_gift", "invitee_gift",
+        "id", "message_id", "inviter", "invitee", "inviter_gift", "invitee_gift",
         "inviter_gift_title", "invitee_gift_title", "board", "status", "turn", "winner", "deadline", "version",
     )}
-    if row["inviter_gift"] is not None and row["status"] in ("pending", "active", "won", "draw"):
+    if row["stake_cards_json"]:
+        game.update(json.loads(row["stake_cards_json"]))
+    elif row["inviter_gift"] is not None and row["status"] in ("pending", "active", "won", "draw"):
         async with db.execute(GIFT_FIELDS + " WHERE g.serial_number IN (?,?)",
                               (row["inviter_gift"], row["invitee_gift"])) as cursor:
             cards = {gift["serial_number"]: gift_card(gift) for gift in await cursor.fetchall()}
@@ -143,6 +162,7 @@ async def available_gift(db, owner: int, serial: str, visible: bool, is_collecti
     if row is None or not is_collectible(row["upgrade_level"], row["attributes_json"]):
         raise HTTPException(409, "Ставка недоступна")
     await require_unlocked(db, serial)
+    return row
 
 
 def require_peer_id(uid: int, peer: int) -> None:
@@ -165,21 +185,30 @@ async def check_peer(db, uid: int, peer: int, is_service_account) -> None:
         raise HTTPException(403, "Этот пользователь недоступен для игры")
 
 
-def register_routes(router, db_path, current_user, is_collectible, is_service_account, apply_gift_autosave):
-    @router.get(PATH)
-    async def get_game(peer_id: int, authorization: str | None = Header(default=None)):
+def register_routes(router, db_path, current_user, is_collectible, is_service_account, apply_gift_autosave, record_event):
+    async def read_game(peer_id, authorization, game_id=None):
         uid = int((await current_user(authorization))["telegram_id"])
         require_peer_id(uid, peer_id)
         async with aiosqlite.connect(db_path()) as db:
             db.row_factory = aiosqlite.Row
-            row = await lookup(db, uid, peer_id)
-            now = int(time.time())
-            if row is not None and row["status"] in ("pending", "active") and row["deadline"] <= now:
-                await db.execute("BEGIN IMMEDIATE")
-                await expire(db, now)
-                row = await lookup(db, uid, peer_id)
-                await db.commit()
+            row = await lookup(db, uid, peer_id, game_id)
+            if row is not None and row["status"] in ("pending", "active"):
+                now = int(time.time())
+                if row["deadline"] <= now or row["message_id"] is None:
+                    await db.execute("BEGIN IMMEDIATE")
+                    await expire(db, now)
+                    row = await lookup(db, uid, peer_id, row["id"])
+                    if row["status"] in ("pending", "active") and row["message_id"] is None:
+                        await create_game_message(db, record_event, row["id"], row["inviter"], row["invitee"], now)
+                        row = await lookup(db, uid, peer_id, row["id"])
+                    await db.commit()
+            if row is None and game_id is not None:
+                raise HTTPException(404, "Игра не найдена")
             return {"game": await public(db, row)}
+
+    @router.get(PATH)
+    async def get_game(peer_id: int, authorization: str | None = Header(default=None)):
+        return await read_game(peer_id, authorization)
 
     @router.get(PATH + "/stakes")
     async def get_stakes(peer_id: int, authorization: str | None = Header(default=None)):
@@ -200,6 +229,10 @@ def register_routes(router, db_path, current_user, is_collectible, is_service_ac
                     if is_collectible(row["upgrade_level"], row["attributes_json"])
                 ]
             return result
+
+    @router.get(PATH + "/{game_id}")
+    async def get_game_by_id(peer_id: int, game_id: str, authorization: str | None = Header(default=None)):
+        return await read_game(peer_id, authorization, game_id)
 
     @router.post(PATH)
     async def invite(peer_id: int, payload: dict, authorization: str | None = Header(default=None)):
@@ -233,11 +266,17 @@ def register_routes(router, db_path, current_user, is_collectible, is_service_ac
                 (uid, peer_id, uid, peer_id, uid, peer_id, uid))
             if await cur.fetchone():
                 raise HTTPException(409, "У одного из игроков уже есть приглашение или активная игра")
+            stake_cards = None
             if mine is not None:
-                await available_gift(db, uid, mine, False, is_collectible)
-                await available_gift(db, peer_id, theirs, True, is_collectible)
-            await db.execute("""INSERT INTO mini_games(id,inviter,invitee,inviter_gift,invitee_gift,deadline)
-                VALUES(?,?,?,?,?,?)""", (game_id, uid, peer_id, mine, theirs, now + TURN_SECONDS))
+                my_card = await available_gift(db, uid, mine, False, is_collectible)
+                their_card = await available_gift(db, peer_id, theirs, True, is_collectible)
+                stake_cards = json.dumps({
+                    "inviter_gift_card": gift_card(my_card),
+                    "invitee_gift_card": gift_card(their_card),
+                })
+            await db.execute("""INSERT INTO mini_games(id,inviter,invitee,inviter_gift,invitee_gift,deadline,stake_cards_json)
+                VALUES(?,?,?,?,?,?,?)""", (game_id, uid, peer_id, mine, theirs, now + TURN_SECONDS, stake_cards))
+            await create_game_message(db, record_event, game_id, uid, peer_id, now)
             row = await lookup(db, uid, peer_id, game_id)
             await db.commit()
             return {"game": await public(db, row)}

@@ -4803,7 +4803,9 @@ public class MessageObject {
                         }
                     }
                 } else if (messageOwner.action instanceof TLRPC.TL_messageActionCustomAction) {
-                    messageText = messageOwner.action.message;
+                    String action = messageOwner.action.message;
+                    messageText = action != null && action.startsWith(org.telegram.tgnet.WaysGramMapper.MINI_GAME_ACTION)
+                            ? getString(R.string.WaysGramTicTacToe) : action;
                 } else if (messageOwner.action instanceof TLRPC.TL_messageActionChatCreate) {
                     if (isOut()) {
                         messageText = getString(R.string.ActionYouCreateGroup);
@@ -5208,7 +5210,8 @@ public class MessageObject {
                         if (i != -1) {
                             SpannableStringBuilder sb = SpannableStringBuilder.valueOf(messageText);
                             int count = (int) Math.min(Integer.MAX_VALUE, giftStarsAction.stars);
-                            CharSequence stars = LocaleController.formatPluralStringSpaced("FragmentStarsCount", count);
+                            CharSequence stars = org.telegram.ui.Stars.StarsIntroActivity.replaceStars(
+                                    TextUtils.concat("⭐ ", LocaleController.formatPluralStringSpaced("FragmentStarsCount", count)), .9f);
                             messageText = sb.replace(i, i + 3, stars);
                         }
                     } else {

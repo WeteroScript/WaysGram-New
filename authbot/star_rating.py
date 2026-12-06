@@ -1,7 +1,7 @@
 """WaysGram's server-side Stars rating policy, independent of wallet balance."""
 from bisect import bisect_right
 
-PENDING_SECONDS = 21 * 24 * 60 * 60
+PENDING_SECONDS = 3 * 60 * 60
 # The client receives thresholds from the server. Beyond the observed early
 # Telegram levels, these are WaysGram policy, not Telegram's private ladder.
 LEVEL_THRESHOLDS = (0, 5_000, 12_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000)

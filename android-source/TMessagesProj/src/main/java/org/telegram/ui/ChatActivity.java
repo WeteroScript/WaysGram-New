@@ -37663,6 +37663,13 @@ public class ChatActivity extends BaseFragment implements
     private boolean hasSendingMessagesInBotForum;
 
     public class ChatActivityAdapter extends RecyclerAnimationScrollHelper.AnimatableAdapter {
+        private static final int WAYSGRAM_GAME_ROW = 101;
+
+        private MessageObject messageAt(int position) {
+            ArrayList<MessageObject> list = isFrozen ? frozenMessages : isFiltered ? filteredMessages : ChatActivity.this.messages;
+            return list.get(position - messagesStartRow);
+        }
+
 
         private Context mContext;
         private boolean isBot;
@@ -37896,6 +37903,11 @@ public class ChatActivity extends BaseFragment implements
 
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+            if (viewType == WAYSGRAM_GAME_ROW) {
+                FrameLayout card = new FrameLayout(mContext);
+                card.setLayoutParams(new RecyclerView.LayoutParams(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+                return new RecyclerListView.Holder(card);
+            }
             View view = null;
             if (viewType == 0) {
                 view = new ChatMessageCell(mContext, currentAccount, true, sharedResources, themeDelegate);
@@ -38290,6 +38302,13 @@ public class ChatActivity extends BaseFragment implements
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            if (holder.getItemViewType() == WAYSGRAM_GAME_ROW) {
+                if (waysGramTicTacToe == null) {
+                    waysGramTicTacToe = new WaysGramTicTacToe(ChatActivity.this, currentAccount, currentUser.id);
+                }
+                waysGramTicTacToe.bind((FrameLayout) holder.itemView, WaysGramTicTacToe.gameId(messageAt(position)));
+                return;
+            }
             if (position == botInfoRow || position == botInfoEmptyRow) {
                 BotHelpCell helpView = (BotHelpCell) holder.itemView;
                 if (UserObject.isReplyUser(currentUser)) {
@@ -38913,15 +38932,9 @@ public class ChatActivity extends BaseFragment implements
                 return 1;
             }
             if (position >= messagesStartRow && position < messagesEndRow) {
-                final ArrayList<MessageObject> messages;
-                if (isFrozen) {
-                    messages = frozenMessages;
-                } else if (isFiltered) {
-                    messages = filteredMessages;
-                } else {
-                    messages = ChatActivity.this.messages;
-                }
-                return messages.get(position - messagesStartRow).contentType;
+                MessageObject message = messageAt(position);
+                return canPlayWaysGramGames() && WaysGramTicTacToe.gameId(message) != null
+                        ? WAYSGRAM_GAME_ROW : message.contentType;
             } else if (position == botInfoRow) {
                 return 3;
             } else if (position == userInfoRow) {

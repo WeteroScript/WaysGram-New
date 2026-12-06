@@ -178,6 +178,7 @@ public class WaysGramEconomy {
         transaction.date = row.optInt("created_at");
         transaction.peer = new TL_stars.TL_starsTransactionPeerUnsupported();
         String reason = row.optString("reason", "");
+        transaction.waysGramOperation = reason.split(":", 2)[0];
         String title = transactionTitle(reason);
         if (!TextUtils.isEmpty(title)) {
             transaction.title = title;

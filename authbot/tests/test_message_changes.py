@@ -744,12 +744,13 @@ def test_message_cards_in_group_and_channel(env) -> None:
             group = (await client.post('/api/groups', headers=headers(101), json={'title': 'Cards'})).json()['id']
             assert (await client.post(f'/api/groups/{group}/members', headers=headers(101), json={'telegram_id': 102})).status_code in (200, 201)
             channel = (await client.post('/api/channels', headers=headers(101), json={'title': 'Cards', 'username': 'card_news'})).json()['id']
-            card = {'kind': 'poll', 'title': 'Pick', 'multiple_choice': True,
+            card = {'kind': 'poll', 'title': 'Pick', 'multiple_choice': True, 'public_voters': False,
                     'items': [{'id': 0, 'text': 'A'}, {'id': 1, 'text': 'B'}]}
             for scope, peer in [('group', group), ('channel', channel)]:
                 path = f'/api/{scope}s/{peer}/messages'
                 sent = await client.post(path, headers=headers(101), json={'card': card})
                 assert sent.status_code == 201, sent.text
+                assert sent.json()['card']['public_voters'] is False
                 mid = sent.json()['id']
                 update = f'/api/message-cards/{scope}/{peer}/{mid}'
                 if scope == 'group':
@@ -1745,6 +1746,46 @@ def test_live_dm_event_wakes_waiting_recipient_and_exact_fetch_includes_peer(env
             exact = (await client.get(f"/api/messages?with=101&message_ids={event['message_id']}&include_peer=true", headers=recipient)).json()
             assert exact['peer']['id'] == 101
             assert [message['body'] for message in exact['messages']] == ['Live DM']
+
+    run(scenario())
+
+
+def test_paid_reaction_limit_migrates_existing_rows_and_is_separate_from_message_fees(env):
+    import aiosqlite
+
+    from messenger_api import init_messenger_storage
+
+    path, app = env
+
+    async def scenario():
+        async with aiosqlite.connect(path) as db:
+            await db.execute("DROP TABLE channel_paid_reactions")
+            await db.execute("""CREATE TABLE channel_paid_reactions (
+                sender_id INTEGER NOT NULL, operation_key TEXT NOT NULL, channel_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL, stars INTEGER NOT NULL CHECK(stars BETWEEN 1 AND 10000),
+                sender_balance INTEGER NOT NULL, PRIMARY KEY(sender_id,operation_key))""")
+            await db.execute("INSERT INTO channel_paid_reactions VALUES (102,'old-purchase',9,9,500,0)")
+            await db.execute("UPDATE accounts SET stars=100000 WHERE telegram_id=102")
+            await db.commit()
+        await init_messenger_storage(path)
+        async with aiosqlite.connect(path) as db:
+            async with db.execute("SELECT stars FROM channel_paid_reactions WHERE operation_key='old-purchase'") as cursor:
+                assert await cursor.fetchone() == (500,)
+        async with await client_for(app) as client:
+            owner, reader = headers(101), headers(102)
+            channel = await client.post('/api/channels', headers=owner,
+                                        json={'title': 'Limit', 'username': 'paid_limit', 'is_public': True})
+            base = f"/api/channels/{channel.json()['id']}"
+            assert (await client.put(base + '/paid-reactions', headers=owner, json={'enabled': True})).status_code == 200
+            post = await client.post(base + '/messages', headers=owner, json={'body': 'News'})
+            url = base + f"/messages/{post.json()['id']}/paid-reactions"
+            key = {**reader, 'Idempotency-Key': 'paid-reaction-limit'}
+            assert (await client.post(url, headers=key, json={'stars': 100001})).status_code == 400
+            accepted = await client.post(url, headers=key, json={'stars': 100000})
+            assert accepted.status_code == 200, accepted.text
+            assert accepted.json()['total_stars'] == 100000
+            fee = await client.put(base + '/inbox/settings', headers=owner, json={'enabled': True, 'fee_stars': 100000})
+            assert fee.status_code == 400, fee.text
 
     run(scenario())
 

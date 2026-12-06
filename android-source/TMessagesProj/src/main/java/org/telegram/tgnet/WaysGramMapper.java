@@ -450,7 +450,25 @@ public class WaysGramMapper {
      * Gift purchases, transfers and received gifts are drawn with Telegram's
      * native gift card instead of a plain text bubble.
      */
+    public static final String MINI_GAME_ACTION = "wg:tic-tac-toe:";
+
     public static TLRPC.Message toMessage(JSONObject m, long selfId, int account) {
+        String gameId = m.optString("mini_game_id", "");
+        if (gameId.length() == 36 && gameId.matches("[0-9a-f-]{36}")) {
+            long sender = m.optLong("sender_id");
+            long recipient = m.optLong("recipient_id");
+            TLRPC.TL_messageService card = new TLRPC.TL_messageService();
+            card.id = m.optInt("id");
+            card.date = m.optInt("created_at");
+            card.out = sender == selfId;
+            card.from_id = peerUser(sender);
+            card.peer_id = peerUser(card.out ? recipient : selfId);
+            card.dialog_id = card.out ? recipient : sender;
+            card.flags = TLRPC.MESSAGE_FLAG_HAS_FROM_ID;
+            card.action = new TLRPC.TL_messageActionCustomAction();
+            card.action.message = MINI_GAME_ACTION + gameId;
+            return card;
+        }
         final TLRPC.Message fragmentStarsTransfer = fragmentStarsTransferMessage(m, selfId);
         if (fragmentStarsTransfer != null) {
             return fragmentStarsTransfer;

@@ -133,6 +133,9 @@ final class WaysGramCards {
                 TLRPC.TL_pollAnswerVoters voters = new TLRPC.TL_pollAnswerVoters();
                 voters.option = answer.option;
                 voters.flags = 4;
+                // The current TL layer serializes a recent-voters vector with each count.
+                // WaysGram supplies counts and the viewer's vote, never identities here.
+                voters.recent_voters = new java.util.ArrayList<>();
                 voters.voters = vote == null ? 0 : vote.optInt("count");
                 voters.chosen = vote != null && vote.optBoolean("chosen");
                 results.results.add(voters);

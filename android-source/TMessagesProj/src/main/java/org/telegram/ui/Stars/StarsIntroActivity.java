@@ -1598,6 +1598,36 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
             return drawable;
         }
 
+        private static String waysGramTransactionIcon(String reason, boolean incoming) {
+            switch (reason) {
+                case "gift_purchase":
+                case "telegram_gift":
+                case "gift_market_purchase":
+                case "gift_market_sale":
+                case "gift_sell":
+                case "gift_auction_sale":
+                case "gift_auction_bid":
+                case "auction_bid":
+                    return "wg_gift";
+                case "gift_upgrade":
+                case "channel_gift_upgrade":
+                    return "premiumbot";
+                case "message_fee":
+                case "group_message_fee":
+                case "channel_inbox":
+                    return "wg_message";
+                case "channel_paid_reaction":
+                    return "wg_reaction";
+                case "channel_paid_media":
+                    return "wg_media";
+                case "channel_subscription":
+                case "channel_sponsored_post":
+                    return "ads";
+                default:
+                    return incoming ? "wg_credit" : "wg_debit";
+            }
+        }
+
         private Runnable cancelCurrentGift;
         private boolean needDivider;
         public void set(TL_stars.StarsTransaction transaction, boolean bot, boolean divider) {
@@ -1805,7 +1835,8 @@ public class StarsIntroActivity extends GradientHeaderActivity implements Notifi
                 titleTextView.setText(org.telegram.tgnet.WaysGramTransport.ENABLED
                         ? TextUtils.isEmpty(transaction.title) ? getString(R.string.WgTransactionOther) : transaction.title
                         : getString(R.string.StarsTransactionUnsupported));
-                imageView.setImageDrawable(getPlatformDrawable("?"));
+                imageView.setImageDrawable(getPlatformDrawable(transaction.waysGramOperation == null ? "?"
+                        : waysGramTransactionIcon(transaction.waysGramOperation, transaction.amount.positive())));
             } else if (transaction.peer instanceof TL_stars.TL_starsTransactionPeerAds) {
                 titleTextView.setText(getString(R.string.StarsTransactionAds));
                 imageView.setImageDrawable(getPlatformDrawable("ads"));

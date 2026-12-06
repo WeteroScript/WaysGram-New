@@ -8311,6 +8311,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
         } else if (id == SharedMediaLayout.TAB_SAVED_MESSAGES) {
             int messagesCount = getMessagesController().getSavedMessagesController().getMessagesCount(getDialogId());
             mediaCounterTextView.setText(LocaleController.formatPluralString("SavedMessagesCount", Math.max(1, messagesCount)));
+        } else if (id == SharedMediaLayout.TAB_WAYSGRAM_GIFTS) {
+            mediaCounterTextView.setText(LocaleController.formatPluralStringComma("ProfileGiftsCount", sharedMediaLayout.getWaysGramGiftsCount()));
         } else if (id == SharedMediaLayout.TAB_GIFTS) {
             mediaCounterTextView.setText(LocaleController.formatPluralStringComma("ProfileGiftsCount", sharedMediaLayout.giftsContainer == null ? 0 : sharedMediaLayout.giftsContainer.getGiftsCount()));
         } else if (id == SharedMediaLayout.TAB_POLL) {
@@ -11549,8 +11551,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             final MessagesController.PeerColor wasPeerColor = peerColor;
             TLRPC.TL_emojiStatusCollectible wornStatus = user.emoji_status instanceof TLRPC.TL_emojiStatusCollectible
                     ? (TLRPC.TL_emojiStatusCollectible) user.emoji_status : null;
-            TLRPC.TL_emojiStatusCollectible profilePattern = wornStatus != null ? wornStatus
-                    : org.telegram.tgnet.WaysGramProfile.pinnedProfilePattern(currentAccount, user.id);
+            TLRPC.TL_emojiStatusCollectible profilePattern = wornStatus;
             peerColor = MessagesController.PeerColor.fromCollectible(profilePattern);
             if (peerColor == null) {
                 final int colorId = UserObject.getProfileColorId(user);
@@ -17086,7 +17087,11 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             final long dcurrent = userFull.stars_rating.stars;
             final long dpoints = userFull.stars_my_pending_rating != null ? userFull.stars_my_pending_rating.stars - userFull.stars_rating.stars : 0;
             final long debt = -dcurrent - dpoints;
-            final int days = Math.max(1, (userFull.stars_my_pending_rating_date - ConnectionsManager.getInstance(currentAccount).getCurrentTime()) / (24 * 60 * 60));
+            final int pendingSeconds = Math.max(0, userFull.stars_my_pending_rating_date
+                    - ConnectionsManager.getInstance(currentAccount).getCurrentTime());
+            final int days = Math.max(1, pendingSeconds / (24 * 60 * 60));
+            final boolean waysGram = org.telegram.tgnet.WaysGramTransport.ENABLED;
+            final String pendingDuration = LocaleController.formatTTLString(pendingSeconds);
             final long points = userFull.stars_my_pending_rating.stars - userFull.stars_rating.stars;
 
             SpannableStringBuilder sb;
@@ -17100,7 +17105,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             } else {
                 sb = new SpannableStringBuilder();
                 sb.append(TextUtils.concat(
-                    formatPluralStringComma("StarRatingFuture", days), "\n",
+                    waysGram ? formatString(R.string.WaysGramRatingFuture, pendingDuration)
+                            : formatPluralStringComma("StarRatingFuture", days), "\n",
                     formatPluralStringComma("StarRatingFuturePendingPoints", (int) points)
                 ));
                 sb.append(" ");
@@ -17117,7 +17123,8 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
             sb = new SpannableStringBuilder();
             sb.append(TextUtils.concat(
-                formatPluralStringComma("StarRatingFuturePreview1", days), "\n",
+                waysGram ? formatString(R.string.WaysGramRatingFuturePreview, pendingDuration)
+                        : formatPluralStringComma("StarRatingFuturePreview1", days), "\n",
                 formatPluralStringComma("StarRatingFuturePreview2", (int) points)
             ));
             sb.append(" ");

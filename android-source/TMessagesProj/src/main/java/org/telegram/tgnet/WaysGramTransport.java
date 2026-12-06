@@ -1867,7 +1867,7 @@ public class WaysGramTransport {
 
     // The native composer fills send_as even when no alternate sender is selected.
     private static boolean usesDefaultLocationSender(TLRPC.InputPeer sender, TLRPC.InputPeer target, long selfId) {
-        return sender == null || sender instanceof TLRPC.TL_inputPeerSelf
+        return sender == null || sender instanceof TLRPC.TL_inputPeerEmpty || sender instanceof TLRPC.TL_inputPeerSelf
                 || (sender instanceof TLRPC.TL_inputPeerUser && sender.user_id == selfId)
                 || (sender instanceof TLRPC.TL_inputPeerChat && target instanceof TLRPC.TL_inputPeerChat
                     && sender.chat_id == target.chat_id)

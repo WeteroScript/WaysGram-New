@@ -878,6 +878,32 @@ async def _assign_unique_number(
 
 
 
+CHANNEL_PAID_REACTION_MAX = 100_000
+
+
+async def migrate_channel_paid_reaction_limit(db) -> None:
+    schema = "main"
+    async with db.execute(f"SELECT sql FROM {schema}.sqlite_master WHERE name='channel_paid_reactions'") as cursor:
+        definition = (await cursor.fetchone())[0]
+    updated, count = re.subn(r"BETWEEN 1 AND 10000\b", f"BETWEEN 1 AND {CHANNEL_PAID_REACTION_MAX}", definition)
+    if not count:
+        return
+    await db.execute("SAVEPOINT channel_paid_reaction_limit")
+    try:
+        temporary = re.sub(r'^CREATE TABLE "?channel_paid_reactions"?',
+                           f"CREATE TABLE {schema}.channel_paid_reactions_new", updated, count=1)
+        await db.execute(temporary)
+        await db.execute(f"INSERT INTO {schema}.channel_paid_reactions_new SELECT * FROM {schema}.channel_paid_reactions")
+        await db.execute(f"DROP TABLE {schema}.channel_paid_reactions")
+        await db.execute(f"ALTER TABLE {schema}.channel_paid_reactions_new RENAME TO channel_paid_reactions")
+        await db.execute(f"CREATE INDEX {schema}.idx_channel_paid_reactions_post ON channel_paid_reactions(channel_id,message_id)")
+    except Exception:
+        await db.execute("ROLLBACK TO channel_paid_reaction_limit")
+        raise
+    finally:
+        await db.execute("RELEASE channel_paid_reaction_limit")
+
+
 async def init_messenger_storage(database_path: Path) -> None:
     database_path.parent.mkdir(parents=True, exist_ok=True)
     # Move legacy messenger tables before creating the split-schema versions.
@@ -1446,7 +1472,7 @@ async def init_messenger_storage(database_path: Path) -> None:
                 operation_key TEXT NOT NULL,
                 channel_id INTEGER NOT NULL,
                 message_id INTEGER NOT NULL,
-                stars INTEGER NOT NULL CHECK(stars BETWEEN 1 AND 10000),
+                stars INTEGER NOT NULL CHECK(stars BETWEEN 1 AND 100000),
                 sender_balance INTEGER NOT NULL,
                 PRIMARY KEY(sender_id,operation_key)
             );
@@ -2886,6 +2912,7 @@ async def init_messenger_storage(database_path: Path) -> None:
         except aiosqlite.OperationalError:
             # Lightweight import/test schemas may not create the Stars ledger yet.
             pass
+        await migrate_channel_paid_reaction_limit(db)
         await mini_games.init_storage(db, db_split.SCHEMA)
         await gift_crafting.init_storage(db, db_split.SCHEMA)
         await db.commit()
@@ -12744,7 +12771,7 @@ def build_messenger_router(
                                          key: str | None = Header(default=None, alias="Idempotency-Key")):
         uid = int((await current_user(authorization))["telegram_id"])
         stars = payload.get("stars")
-        if type(stars) is not int or not 1 <= stars <= 10000 or not key or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", key):
+        if type(stars) is not int or not 1 <= stars <= CHANNEL_PAID_REACTION_MAX or not key or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", key):
             raise HTTPException(400, "INVALID_PAID_REACTION")
         async with aiosqlite.connect(db_path()) as db:
             await db.execute("BEGIN IMMEDIATE")
@@ -14590,6 +14617,7 @@ def build_messenger_router(
                    gift_attachment.telegram_gift_id AS gift_telegram_gift_id,
                    gift_attachment.upgrade_level AS gift_upgrade_level,
                    gift_attachment.attributes_json AS gift_attributes_json,
+                   (SELECT id FROM mini_games WHERE message_id=messages.id) AS mini_game_id,
                    (SELECT stars FROM message_fragment_star_transfers s
                     WHERE s.message_id=messages.id) AS fragment_star_transfer_stars,
                    (SELECT unique_num FROM gift_unique_numbers n
@@ -15129,6 +15157,7 @@ def build_messenger_router(
             cur = await db.execute(
                 """SELECT id,sender_telegram_id AS sender_id,
                           recipient_telegram_id AS recipient_id,body,entities_json,messages.silent AS silent,messages.quote_json AS quote_json,media_id,edited_at,reply_to_id,created_at,
+                          (SELECT id FROM mini_games WHERE message_id=messages.id) AS mini_game_id,
                           forwarded_from_telegram_id,forwarded_from_message_id,
                           (SELECT display_name FROM accounts WHERE telegram_id=messages.forwarded_from_telegram_id) AS forwarded_from_display_name,
                    (SELECT body FROM messages AS replied WHERE replied.id=messages.reply_to_id) AS reply_to_body,
@@ -22758,5 +22787,5 @@ def build_messenger_router(
                                   _assign_unique_number, idempotency_descriptor, idempotency_lookup,
                                   idempotency_store, record_event)
     mini_games.register_routes(router, db_path, current_user, is_game_collectible,
-                               fragment_deposit.is_deposit_target, apply_gift_autosave)
+                               fragment_deposit.is_deposit_target, apply_gift_autosave, record_event)
     return router
