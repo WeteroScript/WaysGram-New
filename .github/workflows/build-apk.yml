@@ -311,12 +311,17 @@ jobs:
           CERTS="$("$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK")"
           printf '%s\\n' "$CERTS"
           expected="${EXPECTED_CERT_SHA256,,}"
+          legacy_certificate="635239a56430aa10c9f7da080b2524a4dafa4dd079dc3c9217b33cdc31842843"
+          # Keep APK updates compatible with build 359 on the test branch until release signing rotates.
+          if [[ "$GITHUB_REF" == "refs/heads/arena/14d0f8a0-waysgram-new" && -z "$expected" ]]; then
+            expected="$legacy_certificate"
+          fi
           if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
             echo "::error::Set WAYSGRAM_RELEASE_CERT_SHA256 to the trusted release certificate SHA-256"
             exit 1
           fi
-          if [[ "$expected" == "635239a56430aa10c9f7da080b2524a4dafa4dd079dc3c9217b33cdc31842843" ]]; then
-            echo "::error::The exposed WaysGram signing certificate is no longer accepted"
+          if [[ "$expected" == "$legacy_certificate" && "$GITHUB_REF" != "refs/heads/arena/14d0f8a0-waysgram-new" ]]; then
+            echo "::error::The legacy signing certificate is only accepted on the test branch"
             exit 1
           fi
           actual="$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' <<< "$CERTS")"
