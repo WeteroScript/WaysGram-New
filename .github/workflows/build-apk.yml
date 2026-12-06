@@ -240,6 +240,18 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
             :TMessagesProj_App:compileAfatReleaseJavaWithJavac 2>&1 | tee /tmp/javac.log
 
+      # Компилятор пишет в /tmp/javac.log, а сам лог уезжает в артефакт на хранилище,
+      # которое не всегда доступно. Ошибки дублируем аннотациями: они читаются через
+      # check-runs API и не зависят от скачивания лога.
+      - name: Report compile errors
+        if: failure()
+        run: |
+          if [ -f /tmp/javac.log ]; then
+            grep -E "error:|symbol:|location:|^e: " /tmp/javac.log | head -40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
+
       - name: Build release APK
         env:
           WAYSGRAM_RELEASE_KEYSTORE_B64: ${{ secrets.WAYSGRAM_RELEASE_KEYSTORE_B64 }}
