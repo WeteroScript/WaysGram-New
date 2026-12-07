@@ -247,6 +247,7 @@ jobs:
           WAYSGRAM_RELEASE_KEY_ALIAS: ${{ secrets.WAYSGRAM_RELEASE_KEY_ALIAS }}
           WAYSGRAM_RELEASE_KEY_PASSWORD: ${{ secrets.WAYSGRAM_RELEASE_KEY_PASSWORD }}
         run: |
+          exec > >(tee /tmp/build.log) 2>&1
           set -euo pipefail
           : "${WAYSGRAM_RELEASE_KEYSTORE_B64:?Missing release keystore secret}"
           : "${WAYSGRAM_RELEASE_STORE_PASSWORD:?Missing release store password}"
@@ -271,7 +272,10 @@ jobs:
         run: |
           set -u
           for log in /tmp/javac.log /tmp/build.log; do
-            [ -f "$log" ] || continue
+            if [ ! -f "$log" ]; then
+              echo "::error::лог $log не создан — шаг упал до запуска gradle"
+              continue
+            fi
             echo "::error::=== $log ==="
             grep -E "error:|symbol:|location:|What went wrong|FAILURE:|Caused by|Execution failed for task|FAILED|Missing " "$log" \
               | head -8 | while IFS= read -r line; do
