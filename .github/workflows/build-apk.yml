@@ -365,7 +365,7 @@ jobs:
           stat -c '%s bytes' "$APK"
           printf '%s\\n' "$BADGING" | grep -E "^(package:|application-label:|sdkVersion:|targetSdkVersion:)"
 
-      - name: Stage APK for closed distribution
+      - name: Stage APK for distribution
         if: ${{ !inputs.diagnostics_only }}
         env:
           PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
@@ -375,7 +375,8 @@ jobs:
           set -euo pipefail
           APK="TMessagesProj_App/build/outputs/apk/afat/release/app.apk"
           mkdir -p "$RUNNER_TEMP/waysgram-artifact"
-          if [[ "$PRIVATE_REPOSITORY" == "true" ]]; then
+          # Public APK distribution is explicitly enabled only on the test branch.
+          if [[ "$PRIVATE_REPOSITORY" == "true" || "$GITHUB_REF" == "refs/heads/arena/14d0f8a0-waysgram-new" ]]; then
             cp "$APK" "$APK.sha256" "$RUNNER_TEMP/waysgram-artifact/"
           else
             : "${ARTIFACT_PASSPHRASE:?Missing private APK artifact passphrase}"
