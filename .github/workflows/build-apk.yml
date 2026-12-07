@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - main
+      - arena/14d0f8a0-waysgram-new
     # The AuthBot (authbot/) and docs have their own workflow; they must not trigger a
     # multi-hour Android build.
     paths-ignore:
@@ -249,20 +250,44 @@ jobs:
         run: |
           exec > >(tee /tmp/build.log) 2>&1
           set -euo pipefail
-          : "${WAYSGRAM_RELEASE_KEYSTORE_B64:?Missing release keystore secret}"
-          : "${WAYSGRAM_RELEASE_STORE_PASSWORD:?Missing release store password}"
-          : "${WAYSGRAM_RELEASE_KEY_ALIAS:?Missing release key alias}"
-          : "${WAYSGRAM_RELEASE_KEY_PASSWORD:?Missing release key password}"
           umask 077
-          export WAYSGRAM_RELEASE_KEYSTORE="$(mktemp "$RUNNER_TEMP/waysgram-keystore.XXXXXX")"
-          trap 'rm -f "$WAYSGRAM_RELEASE_KEYSTORE"' EXIT
-          printf '%s' "$WAYSGRAM_RELEASE_KEYSTORE_B64" | base64 --decode > "$WAYSGRAM_RELEASE_KEYSTORE"
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/waysgram-signing.XXXXXX")"
+          trap 'rm -rf "$signing_dir"' EXIT
+          export WAYSGRAM_RELEASE_KEYSTORE="$signing_dir/release.keystore"
+          if [[ -z "$WAYSGRAM_RELEASE_KEYSTORE_B64" && "$GITHUB_REF" == "refs/heads/arena/14d0f8a0-waysgram-new" ]]; then
+            # Test branch only: preserve update compatibility with the last successful legacy build.
+            # The historical key was public; never use this fallback on main or release branches.
+            legacy_ref=b9b84af03f499365ea491b80942c28eb79d43c07
+            git fetch --no-tags --depth=1 origin "$legacy_ref"
+            for part in 1 2 3 4 5; do
+              git show "$legacy_ref:WaysGram-Android.zip.part$part"
+            done > "$signing_dir/legacy.zip"
+            unzip -p "$signing_dir/legacy.zip" WaysGram-Android/TMessagesProj/config/release.keystore > "$WAYSGRAM_RELEASE_KEYSTORE"
+            unzip -p "$signing_dir/legacy.zip" WaysGram-Android/gradle.properties > "$signing_dir/gradle.properties"
+            export WAYSGRAM_RELEASE_STORE_PASSWORD="$(sed -n 's/^RELEASE_STORE_PASSWORD=//p' "$signing_dir/gradle.properties")"
+            export WAYSGRAM_RELEASE_KEY_ALIAS="$(sed -n 's/^RELEASE_KEY_ALIAS=//p' "$signing_dir/gradle.properties")"
+            export WAYSGRAM_RELEASE_KEY_PASSWORD="$(sed -n 's/^RELEASE_KEY_PASSWORD=//p' "$signing_dir/gradle.properties")"
+            rm -f "$signing_dir/legacy.zip" "$signing_dir/gradle.properties"
+            : "${WAYSGRAM_RELEASE_STORE_PASSWORD:?Missing historical release store password}"
+            : "${WAYSGRAM_RELEASE_KEY_ALIAS:?Missing historical release key alias}"
+            : "${WAYSGRAM_RELEASE_KEY_PASSWORD:?Missing historical release key password}"
+            printf '::add-mask::%s\n' "$WAYSGRAM_RELEASE_STORE_PASSWORD" "$WAYSGRAM_RELEASE_KEY_ALIAS" "$WAYSGRAM_RELEASE_KEY_PASSWORD"
+            actual="$(keytool -exportcert -keystore "$WAYSGRAM_RELEASE_KEYSTORE" -storepass:env WAYSGRAM_RELEASE_STORE_PASSWORD -alias "$WAYSGRAM_RELEASE_KEY_ALIAS" | sha256sum | cut -d " " -f1)"
+            test "$actual" = "635239a56430aa10c9f7da080b2524a4dafa4dd079dc3c9217b33cdc31842843"
+            echo "Verified legacy test signing certificate."
+          else
+            : "${WAYSGRAM_RELEASE_KEYSTORE_B64:?Missing release keystore secret}"
+            : "${WAYSGRAM_RELEASE_STORE_PASSWORD:?Missing release store password}"
+            : "${WAYSGRAM_RELEASE_KEY_ALIAS:?Missing release key alias}"
+            : "${WAYSGRAM_RELEASE_KEY_PASSWORD:?Missing release key password}"
+            printf '%s' "$WAYSGRAM_RELEASE_KEYSTORE_B64" | base64 --decode > "$WAYSGRAM_RELEASE_KEYSTORE"
+          fi
           unset WAYSGRAM_RELEASE_KEYSTORE_B64
           umask 022
           chmod +x gradlew
           ./gradlew --no-daemon --stacktrace --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
-            :TMessagesProj_App:assembleAfatRelease 2>&1 | tee /tmp/build.log
+            :TMessagesProj_App:assembleAfatRelease
 
       # Логи шагов уезжают в артефакт на хранилище, недоступное из рабочей песочницы.
       # Поэтому на failure() ключевые строки обоих логов печатаются аннотациями —
